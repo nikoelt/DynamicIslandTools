@@ -151,8 +151,13 @@ struct NotchMorphMetrics {
 
     /// Stays a pill while the surface is shallow, then relaxes toward the
     /// expanded radius as it deepens, so the corners change continuously.
+    /// Set to stay a full pill at every stage (island notifications). The host
+    /// panel leaves it off and relaxes to `expandedCornerRadius`.
+    var staysPill = false
+
     func cornerRadius(for rect: CGRect, heightFraction: Double) -> CGFloat {
         let pill = min(rect.height, rect.width) / 2
+        if staysPill { return pill }
         let settle = NotchMorphModel.smoothstep(0.12, 1, heightFraction)
         return min(Self.lerp(pill, Self.expandedCornerRadius, settle), pill)
     }

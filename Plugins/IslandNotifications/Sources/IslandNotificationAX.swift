@@ -127,9 +127,19 @@ final class IslandNotification: @unchecked Sendable {
         self.identityHints = identityHints
     }
 
+    /// Extracts the sending app from a banner description such as "Messages, Alex, Hi".
+    nonisolated static func appName(fromDescription description: String, title: String, body: String) -> String? {
+        let trimmed = description.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        for suffix in [", \(title), \(body)", ", \(title)"] where !title.isEmpty && trimmed.hasSuffix(suffix) {
+            let app = String(trimmed.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces)
+            if !app.isEmpty { return app }
+        }
+        let first = trimmed.components(separatedBy: ", ").first?.trimmingCharacters(in: .whitespaces) ?? ""
+        return first.isEmpty || first == title ? nil : first
+    }
+
     @MainActor func resolveIdentity() {
-        // The probe exposes no app identity in its two static-text children. Use
-        // only explicit AX metadata matching a real bundle/name; never guess from text.
         guard identityHints.contains(where: { !$0.isEmpty }) else { return }
         let runningApplications = NSWorkspace.shared.runningApplications
         for hint in identityHints where !hint.isEmpty {
@@ -137,13 +147,29 @@ final class IslandNotification: @unchecked Sendable {
                 $0.bundleIdentifier != "com.apple.notificationcenterui" &&
                     ($0.bundleIdentifier == hint || $0.localizedName == hint)
             }
-            let url = running?.bundleURL ?? (hint.contains(".") ? NSWorkspace.shared.urlForApplication(withBundleIdentifier: hint) : nil)
+            let url = running?.bundleURL
+                ?? (hint.contains(".") && !hint.contains(" ") ? NSWorkspace.shared.urlForApplication(withBundleIdentifier: hint) : nil)
+                ?? Self.installedApplication(named: hint)
             guard let url, url.path != "/System/Library/CoreServices/NotificationCenter.app" else { continue }
             appURL = url
             appName = running?.localizedName ?? FileManager.default.displayName(atPath: url.path)
             appIcon = running?.icon ?? NSWorkspace.shared.icon(forFile: url.path)
             return
         }
+        // Keep the name from the description even when no bundle is found.
+        if let first = identityHints.first, !first.isEmpty, !first.contains(", ") { appName = first }
+    }
+
+    /// Finds a not-running app by display name in the standard application folders.
+    private static func installedApplication(named name: String) -> URL? {
+        guard !name.isEmpty, !name.contains("/") else { return nil }
+        let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities",
+                       NSHomeDirectory() + "/Applications", "/System/Library/CoreServices"]
+        for folder in folders {
+            let url = URL(fileURLWithPath: folder).appendingPathComponent(name + ".app")
+            if FileManager.default.fileExists(atPath: url.path) { return url }
+        }
+        return nil
     }
 }
 
@@ -181,12 +207,19 @@ struct IslandAXWindowSnapshot: @unchecked Sendable {
                     }
                 }
                 guard !text.isEmpty, text.contains(where: { !$0.isEmpty }) else { complete = false; return }
-                groups.append(Group(element: element, style: style, title: text.first ?? "",
-                                    body: text.dropFirst().joined(separator: "\n"), hints: hints))
+                let title = text.first ?? ""
+                let body = text.dropFirst().joined(separator: "\n")
+                // macOS 27 describes a banner as "<App>, <title>, <body>"; the app comes first.
+                if let app = IslandNotification.appName(fromDescription: hints.first ?? "", title: title, body: body) {
+                    hints.insert(app, at: 0)
+                }
+                groups.append(Group(element: element, style: style, title: title, body: body, hints: hints))
                 return
             }
             // Structural wrappers are allowed; history, controls and unrelated text aren't.
-            guard [kAXWindowRole, kAXGroupRole, kAXScrollAreaRole].contains(role), subrole.isEmpty || subrole == "AXSystemDialog" else {
+            // macOS 27 wraps banners in a SwiftUI hosting container (AXGroup/AXHostingView) under the window.
+            let structuralSubrole = subrole.isEmpty || subrole == "AXSystemDialog" || (role == kAXGroupRole && subrole == "AXHostingView")
+            guard [kAXWindowRole, kAXGroupRole, kAXScrollAreaRole].contains(role), structuralSubrole else {
                 unexpected = true; return
             }
             guard let children = IslandAX.children(element) else { complete = false; return }
@@ -197,7 +230,8 @@ struct IslandAXWindowSnapshot: @unchecked Sendable {
         }
         guard IslandAX.string(window, kAXRoleAttribute) == kAXWindowRole,
               IslandAX.string(window, kAXSubroleAttribute) == "AXSystemDialog" else {
-            unexpected = true; return
+            unexpected = true
+            return
         }
         walk(window, depth: 0)
     }
@@ -249,18 +283,7 @@ final class IslandNotificationObserver {
                 let application = AXUIElementCreateApplication(pid)
                 guard IslandAX.setMessagingTimeout(application) else { return nil }
                 var observer: AXObserver?
-                let status = AXObserverCreate(pid, { _, element, notification, context in
-                    guard let context else { return }
-                    let address = UInt(bitPattern: context)
-                    let element = IslandAXElement(value: element)
-                    let removed = CFEqual(notification, kAXUIElementDestroyedNotification as CFString)
-                    MainActor.assumeIsolated {
-                        guard let context = UnsafeMutableRawPointer(bitPattern: address) else { return }
-                        let owner = Unmanaged<IslandNotificationObserver>.fromOpaque(context).takeUnretainedValue()
-                        if removed { owner.onRemoved?(element) }
-                        else { owner.created(element.value) }
-                    }
-                }, &observer)
+                let status = AXObserverCreate(pid, islandAXObserverCallback, &observer)
                 guard status == .success, let observer,
                       AXObserverAddNotification(observer, application, kAXCreatedNotification as CFString,
                                                 UnsafeMutableRawPointer(bitPattern: context)) == .success else { return nil }
@@ -322,7 +345,7 @@ final class IslandNotificationObserver {
         }
     }
 
-    private func created(_ element: AXUIElement) {
+    fileprivate func created(_ element: AXUIElement) {
         if !pendingElements.contains(where: { CFEqual($0.value, element) }) { pendingElements.append(IslandAXElement(value: element)) }
         guard flush == nil else { return }
         let generation = generation
@@ -372,4 +395,22 @@ final class IslandNotificationObserver {
     }
 
     isolated deinit { stop() }
+}
+
+/// AX delivers observer callbacks on the run loop that owns the observer's source, which is the
+/// main run loop here. Declaring the callback at file scope keeps it nonisolated: written inside an
+/// `@IslandAXExecutor` closure, Swift 6 would infer that actor's isolation and abort on the first
+/// callback when its executor check fails on the main thread.
+private func islandAXObserverCallback(_ observer: AXObserver, _ element: AXUIElement,
+                                      _ notification: CFString, _ context: UnsafeMutableRawPointer?) {
+    guard let context else { return }
+    let address = UInt(bitPattern: context)
+    let wrapped = IslandAXElement(value: element)
+    let removed = CFEqual(notification, kAXUIElementDestroyedNotification as CFString)
+    MainActor.assumeIsolated {
+        guard let context = UnsafeMutableRawPointer(bitPattern: address) else { return }
+        let owner = Unmanaged<IslandNotificationObserver>.fromOpaque(context).takeUnretainedValue()
+        if removed { owner.onRemoved?(wrapped) }
+        else { owner.created(wrapped.value) }
+    }
 }
