@@ -30,9 +30,10 @@ final class IslandNotificationStateTests: XCTestCase {
 
     func testTemporaryTimePausesAndPersistentNeverExpires() {
         var temporary = IslandNotificationLifetime(style: .temporary, now: 10)
-        XCTAssertFalse(temporary.advance(to: 12, paused: false))
+        XCTAssertFalse(temporary.advance(to: 12, paused: true))
         XCTAssertFalse(temporary.advance(to: 100, paused: true))
         XCTAssertEqual(temporary.remaining, 3)
+        XCTAssertFalse(temporary.advance(to: 100, paused: false))
         XCTAssertFalse(temporary.advance(to: 102, paused: false))
         XCTAssertTrue(temporary.advance(to: 103, paused: false))
         var persistent = IslandNotificationLifetime(style: .persistent, now: 10)

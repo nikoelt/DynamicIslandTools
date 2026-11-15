@@ -21,7 +21,10 @@ final class IslandNotificationsController {
     private var lifetime: IslandNotificationLifetime?
     private var closing = false
     private var anchor: CGRect?
-    private var timer: Timer?
+    private var trustTimer: Timer?
+    private var hoverTimer: Timer?
+    private var lifetimeTimer: Timer?
+    private var blocked = false
     private var lastMaintenance: TimeInterval = 0
     private var localeSubscription: AnyCancellable?
     private var appObservers: [NSObjectProtocol] = []
@@ -31,6 +34,7 @@ final class IslandNotificationsController {
         enabled = storage.bool(forKey: "enabled")
         presenter = IslandNotificationPresenter(localization: localization)
         observer.onWindow = { [weak self] in self?.receive($0) }
+        presenter.onHoverChange = { [weak self] in self?.updateLifetime() }
         localeSubscription = PluginRuntimeLocalization.source.$revision.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.presenter.refreshLocalization() }
         }
@@ -62,7 +66,7 @@ final class IslandNotificationsController {
         hasDisplay = nextAnchor != nil
         if nextAnchor != anchor { stop(); anchor = nextAnchor }
         guard active, enabled else {
-            stop(); timer?.invalidate(); timer = nil; onStateChange?(); return
+            stop(); onStateChange?(); return
         }
         updateTimer()
         guard trusted, anchor != nil else { stop(); onStateChange?(); return }
@@ -93,21 +97,48 @@ final class IslandNotificationsController {
     }
 
     private func updateTimer() {
-        guard active, enabled else { timer?.invalidate(); timer = nil; return }
-        let interval: TimeInterval = queue.current != nil || !queue.waiting.isEmpty ? 0.1 : 1
-        guard timer?.timeInterval != interval else { return }
-        timer?.invalidate()
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+        let waitingForTrust = active && enabled && !trusted
+        if !waitingForTrust { trustTimer?.invalidate(); trustTimer = nil }
+        else if trustTimer == nil {
+            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refresh() }
+            }
+            timer.tolerance = 0.2
+            RunLoop.main.add(timer, forMode: .common)
+            trustTimer = timer
+        }
+        let hasCards = queue.current != nil || !queue.waiting.isEmpty
+        guard active, enabled, trusted, anchor != nil, hasCards else {
+            hoverTimer?.invalidate(); hoverTimer = nil
+            return
+        }
+        guard hoverTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
-        timer.tolerance = interval * 0.2
+        timer.tolerance = 0.04
         RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        hoverTimer = timer
+    }
+
+    private func updateLifetime() {
+        lifetimeTimer?.invalidate(); lifetimeTimer = nil
+        guard !closing, queue.current != nil else { return }
+        let paused = blocked || presenter.isHovered
+        if lifetime?.advance(to: ProcessInfo.processInfo.systemUptime, paused: paused) == true {
+            finishCurrent(dismissNative: false)
+            return
+        }
+        guard !paused, let remaining = lifetime?.remaining else { return }
+        let timer = Timer(timeInterval: remaining, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateLifetime() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        lifetimeTimer = timer
     }
 
     func deactivate() {
         active = false
-        timer?.invalidate(); timer = nil
         for token in appObservers { NotificationCenter.default.removeObserver(token) }
         appObservers.removeAll()
         stop()
@@ -131,7 +162,8 @@ final class IslandNotificationsController {
             restored.append(notification.window)
         }
         hidden.removeAll(); ignored.removeAll(); queue.removeAll()
-        lifetime = nil; closing = false
+        lifetimeTimer?.invalidate(); lifetimeTimer = nil
+        lifetime = nil; closing = false; blocked = false
         updateTimer()
     }
 
@@ -160,12 +192,14 @@ final class IslandNotificationsController {
     }
 
     private func presentNext() {
-        updateTimer()
-        guard let anchor, !closing,
-              let notification = queue.presentNext(blocked: hoverPanelVisible(over: anchor)) else { return }
+        guard let anchor, !closing else { updateTimer(); return }
+        blocked = hoverPanelVisible(over: anchor)
+        guard let notification = queue.presentNext(blocked: blocked) else { updateTimer(); return }
         lifetime = IslandNotificationLifetime(style: notification.style, now: ProcessInfo.processInfo.systemUptime)
         show(notification, anchor: anchor)
         presenter.announce(notification)
+        updateLifetime()
+        updateTimer()
     }
 
     private func show(_ notification: IslandNotification, anchor: CGRect) {
@@ -196,6 +230,7 @@ final class IslandNotificationsController {
             }
         }
         closing = true
+        lifetimeTimer?.invalidate(); lifetimeTimer = nil
         presenter.dismiss { [weak self] in
             guard let self else { return }
             queue.finish(); lifetime = nil; closing = false
@@ -220,14 +255,12 @@ final class IslandNotificationsController {
             ignored.removeAll { IslandAX.isInvalid($0) }
             lastMaintenance = now
         }
-        let blocked = hoverPanelVisible(over: anchor)
-        let hovered = presenter.isHovered
+        let wasBlocked = blocked
+        blocked = hoverPanelVisible(over: anchor)
         if !closing, let notification = queue.current {
             if blocked { presenter.hide() }
             else if presenter.window == nil { show(notification, anchor: anchor) }
-            if lifetime?.advance(to: ProcessInfo.processInfo.systemUptime, paused: hovered || blocked) == true {
-                finishCurrent(dismissNative: false)
-            }
+            if blocked != wasBlocked { updateLifetime() }
         } else { presentNext() }
     }
 

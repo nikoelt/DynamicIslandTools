@@ -46,6 +46,7 @@ struct IslandNotificationQueue<Item> {
 
 struct IslandNotificationLifetime {
     private(set) var remaining: TimeInterval?
+    private var paused = false
     private var lastUpdate: TimeInterval
 
     init(style: IslandNotificationStyle, now: TimeInterval) {
@@ -56,8 +57,10 @@ struct IslandNotificationLifetime {
     mutating func advance(to now: TimeInterval, paused: Bool) -> Bool {
         let elapsed = max(0, now - lastUpdate)
         lastUpdate = now
+        let wasPaused = self.paused
+        self.paused = paused
         guard let remaining else { return false }
-        self.remaining = max(0, remaining - (paused ? 0 : elapsed))
+        self.remaining = max(0, remaining - (wasPaused ? 0 : elapsed))
         return self.remaining == 0
     }
 }

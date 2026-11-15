@@ -19,6 +19,7 @@ final class IslandNotificationPresenter {
     private var timestamp: CFTimeInterval?
     private var completion: (() -> Void)?
     private let localization: PluginLocalization
+    var onHoverChange: (() -> Void)?
     var isHovered: Bool { card?.isHovered ?? false }
 
     init(localization: PluginLocalization) {
@@ -34,7 +35,7 @@ final class IslandNotificationPresenter {
                                        contentTopInset: housing.housingOffset + housing.housingSize.height + 6)
         self.metrics = metrics
         let card = IslandNotificationCard(notification: notification, localization: localization,
-                                          onOpen: onOpen, onClose: onClose)
+                                          onOpen: onOpen, onClose: onClose, onHoverChange: { [weak self] in self?.onHoverChange?() })
         card.updateCount(waiting)
         self.card = card
         let surface = NotchMorphView(content: card)
@@ -125,6 +126,7 @@ final class IslandNotificationPresenter {
 private final class IslandNotificationCard: NSView {
     private let onOpen: () -> Void
     private let onClose: () -> Void
+    private let onHoverChange: () -> Void
     private let localization: PluginLocalization
     private let close = NSButton()
     private let count = NSTextField(labelWithString: "")
@@ -133,7 +135,8 @@ private final class IslandNotificationCard: NSView {
     private var waiting = 0
 
     init(notification: IslandNotification, localization: PluginLocalization,
-         onOpen: @escaping () -> Void, onClose: @escaping () -> Void) {
+         onOpen: @escaping () -> Void, onClose: @escaping () -> Void, onHoverChange: @escaping () -> Void) {
+        self.onHoverChange = onHoverChange
         self.onOpen = onOpen; self.onClose = onClose; self.localization = localization
         super.init(frame: .zero)
         setAccessibilityElement(true)
@@ -208,8 +211,8 @@ private final class IslandNotificationCard: NSView {
         addTrackingArea(area); tracking = area
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovered = true; close.alphaValue = 1 }
-    override func mouseExited(with event: NSEvent) { isHovered = false; close.alphaValue = 0 }
+    override func mouseEntered(with event: NSEvent) { isHovered = true; close.alphaValue = 1; onHoverChange() }
+    override func mouseExited(with event: NSEvent) { isHovered = false; close.alphaValue = 0; onHoverChange() }
     override func mouseUp(with event: NSEvent) { onOpen() }
     override func accessibilityPerformPress() -> Bool { onOpen(); return true }
     override func keyDown(with event: NSEvent) {
