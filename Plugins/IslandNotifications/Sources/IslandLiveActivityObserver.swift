@@ -131,7 +131,10 @@ final class IslandLiveActivityObserver {
             }
             if let windows = value(active.application, kAXWindowsAttribute) as? [AXUIElement] {
                 Self.logger.notice("windows=\(windows.count, privacy: .public) timeout=0.2")
-                for window in windows {
+                // Live Activities live only in MenuBarAgent's full-screen AXUnknown host window. Its other
+                // windows (e.g. an AXDialog of groups) are unrelated and may contain unreadable elements,
+                // which must not veto the decision.
+                for window in windows where (value(window, kAXSubroleAttribute) as? String) == "AXUnknown" {
                     active.observed.append(window)
                     walk(window, depth: 0)
                 }

@@ -39,12 +39,18 @@ final class IslandNotificationPresenter {
         let islandCenter = housing.housingOffset + housing.housingSize.height / 2
         let islandBottom = housing.housingOffset + housing.housingSize.height
         let size = CGSize(width: IslandNotificationCard.Layout.width,
-                          height: IslandNotificationCard.Layout.height(islandBottom: islandBottom))
+                          height: IslandNotificationCard.Layout.height(islandBottom: islandBottom,
+                                                                       title: notification.title, body: notification.body))
         var metrics = NotchMorphMetrics(anchor: anchor, contentSize: size, contentTopInset: 0)
-        metrics.staysPill = true
+        // One-line notifications keep the compact pill; longer ones use the expanded island shape.
+        metrics.staysPill = IslandNotificationCard.Layout.fitsOneLine(title: notification.title, body: notification.body)
         self.metrics = metrics
         reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        splitGeometry = activity.map { IslandSplitGeometry(activity: $0, expandedSize: metrics.expandedSize) }
+        splitGeometry = activity.map {
+            var geometry = IslandSplitGeometry(activity: $0, expandedSize: metrics.expandedSize)
+            geometry.staysPill = metrics.staysPill
+            return geometry
+        }
         let card = IslandNotificationCard(notification: notification, localization: localization,
                                           islandCenter: islandCenter, islandBottom: islandBottom,
                                           onOpen: onOpen, onClose: onClose, onHoverChange: { [weak self] in self?.onHoverChange?() })
@@ -167,13 +173,13 @@ private final class IslandNotificationCard: NSView {
     /// iOS notification pill, adapted to the Mac island: icon on the left, "now" beside the
     /// camera, then one line with the bold title and grey message below the camera.
     enum Layout {
-        static let width: CGFloat = 370
+        static let width: CGFloat = 450
         static let iconSize: CGFloat = 46
         static let iconToText: CGFloat = 12
         static let metaHeight: CGFloat = 16
         static let lineHeight: CGFloat = 19
         static let belowIsland: CGFloat = 2
-        static let buttonSize: CGFloat = 28
+        static let badgeSize: CGFloat = 18
 
         /// The two text lines form one block: "now" sits low beside the camera and the title
         /// line starts just below it. The pill is as tall as that block plus equal padding
@@ -184,6 +190,37 @@ private final class IslandNotificationCard: NSView {
         static var metaFont: NSFont { NSFont.systemFont(ofSize: 12, weight: .semibold) }
         static var titleFont: NSFont { NSFont.systemFont(ofSize: 14, weight: .semibold) }
         static var bodyFont: NSFont { NSFont.systemFont(ofSize: 14, weight: .regular) }
+
+        static let bodyGap: CGFloat = 3
+        static let maxBodyLines = 4
+        static let bottomPadding: CGFloat = 18
+        static let approxTextLeading: CGFloat = 20 + 46 + 12
+
+        /// True when "Title  Message" fits the single pill line next to the close button.
+        static func fitsOneLine(title: String, body: String) -> Bool {
+            let available = width - approxTextLeading - 22
+            let titleWidth = (title as NSString).size(withAttributes: [.font: titleFont]).width
+            let bodyText = body.replacingOccurrences(of: "\n", with: " ")
+            let bodyWidth = bodyText.isEmpty ? 0 : ("  " + bodyText as NSString).size(withAttributes: [.font: bodyFont]).width
+            return ceil(titleWidth + bodyWidth) <= available
+        }
+
+        static var bodyWidth: CGFloat { width - (20 + 46 + 14) - 22 }
+
+        static func bodyHeight(_ body: String) -> CGFloat {
+            guard !body.isEmpty else { return 0 }
+            let line = ceil(bodyFont.ascender - bodyFont.descender + bodyFont.leading)
+            let measured = (body as NSString).boundingRect(
+                with: CGSize(width: bodyWidth, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: bodyFont]).height
+            return min(ceil(measured), line * CGFloat(maxBodyLines))
+        }
+
+        static func height(islandBottom: CGFloat, title: String, body: String) -> CGFloat {
+            if fitsOneLine(title: title, body: body) { return height(islandBottom: islandBottom) }
+            let bodyBlock = body.isEmpty ? 0 : bodyGap + bodyHeight(body)
+            return lineTop(islandBottom: islandBottom) + lineHeight + bodyBlock + bottomPadding
+        }
 
         static func height(islandBottom: CGFloat) -> CGFloat {
             let blockBottom = lineTop(islandBottom: islandBottom) + lineHeight
@@ -200,6 +237,8 @@ private final class IslandNotificationCard: NSView {
     private let icon = NSImageView()
     private let now = NSTextField(labelWithString: "")
     private let line = NSTextField(labelWithString: "")
+    private let bodyField = NSTextField(wrappingLabelWithString: "")
+    private let singleLine: Bool
     private let close = NSButton()
     private let count = NSTextField(labelWithString: "")
     private(set) var isHovered = false
@@ -214,7 +253,9 @@ private final class IslandNotificationCard: NSView {
         self.onHoverChange = onHoverChange
         self.onOpen = onOpen; self.onClose = onClose; self.localization = localization
         self.islandCenter = islandCenter; self.islandBottom = islandBottom
-        super.init(frame: CGRect(x: 0, y: 0, width: Layout.width, height: Layout.height(islandBottom: islandBottom)))
+        singleLine = Layout.fitsOneLine(title: notification.title, body: notification.body)
+        super.init(frame: CGRect(x: 0, y: 0, width: Layout.width,
+                                 height: Layout.height(islandBottom: islandBottom, title: notification.title, body: notification.body)))
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel([notification.appName, notification.title, notification.body]
@@ -236,7 +277,9 @@ private final class IslandNotificationCard: NSView {
         let relative = RelativeDateTimeFormatter()
         relative.locale = PluginRuntimeLocalization.locale
         relative.dateTimeStyle = .named
-        now.stringValue = relative.localizedString(fromTimeInterval: 0)
+        // The small tinted line names the sending app (the banner is always "now" while shown).
+        now.stringValue = notification.appName ?? relative.localizedString(fromTimeInterval: 0)
+        now.lineBreakMode = .byTruncatingTail
         now.font = Layout.metaFont
         now.textColor = Self.accent(from: notification.appIcon)
         count.font = Layout.metaFont
@@ -257,21 +300,38 @@ private final class IslandNotificationCard: NSView {
         truncating.lineBreakMode = .byTruncatingTail
         text.addAttribute(.paragraphStyle, value: truncating, range: NSRange(location: 0, length: text.length))
         line.attributedStringValue = text
+        if !singleLine {
+            // Expanded layout: bold title on its own line, message wrapped below it.
+            line.attributedStringValue = NSAttributedString(string: notification.title, attributes: [
+                .font: Layout.titleFont, .foregroundColor: NSColor.white, .paragraphStyle: truncating,
+            ])
+            bodyField.stringValue = notification.body
+            bodyField.font = Layout.bodyFont
+            bodyField.textColor = NSColor.white.withAlphaComponent(0.7)
+            bodyField.maximumNumberOfLines = Layout.maxBodyLines
+            bodyField.lineBreakMode = .byWordWrapping
+            bodyField.cell?.wraps = true
+            bodyField.cell?.truncatesLastVisibleLine = true
+            bodyField.isHidden = notification.body.isEmpty
+        }
         line.lineBreakMode = .byTruncatingTail
         line.maximumNumberOfLines = 1
         line.toolTip = [notification.title, notification.body].filter { !$0.isEmpty }.joined(separator: "\n")
 
         close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: localization.string("card.close", defaultValue: "关闭通知"))
-        close.symbolConfiguration = .init(pointSize: 11, weight: .bold)
-        close.contentTintColor = NSColor.white.withAlphaComponent(0.75)
+        // macOS-style close badge: small, on the icon's top-left corner, only while hovered.
+        close.symbolConfiguration = .init(pointSize: 7.5, weight: .heavy)
+        close.contentTintColor = NSColor.white.withAlphaComponent(0.9)
         close.isBordered = false; close.target = self; close.action = #selector(dismissCard)
         close.wantsLayer = true
-        close.layer?.cornerRadius = 9
-        close.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.16).cgColor
-        close.alphaValue = 0.6
+        close.layer?.cornerRadius = Layout.badgeSize / 2
+        close.layer?.backgroundColor = NSColor(white: 0.24, alpha: 1).cgColor
+        close.layer?.borderWidth = 0.5
+        close.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
+        close.alphaValue = 0
         close.setAccessibilityLabel(localization.string("card.close", defaultValue: "关闭通知"))
         close.toolTip = localization.string("card.close", defaultValue: "关闭通知")
-        for view in [icon, now, count, line, close] as [NSView] { addSubview(view) }
+        for view in [icon, now, count, line, bodyField, close] as [NSView] { addSubview(view) }
         layoutCard()
     }
 
@@ -301,20 +361,44 @@ private final class IslandNotificationCard: NSView {
     }
 
     private func layoutCard() {
-        let height = bounds.height
+        let height = singleLine ? bounds.height : Layout.height(islandBottom: islandBottom)
         let inset = (height - Layout.iconSize) / 2
         // macOS icons carry ~10% transparent padding; enlarge the frame so the artwork reads
         // like an edge-to-edge iOS icon while staying centred (SF Symbol fallback stays as is).
         let bleed: CGFloat = icon.image?.isTemplate == true ? 0 : 4
         icon.frame = CGRect(x: inset, y: inset, width: Layout.iconSize, height: Layout.iconSize).insetBy(dx: -bleed, dy: -bleed)
         let textLeading = inset + Layout.iconSize + Layout.iconToText
-        let buttonX = bounds.width - inset - Layout.buttonSize + (Layout.iconSize - Layout.buttonSize) / 2
-        close.frame = CGRect(x: buttonX, y: (height - Layout.buttonSize) / 2, width: Layout.buttonSize, height: Layout.buttonSize)
-        close.layer?.cornerRadius = Layout.buttonSize / 2
-        now.frame = CGRect(x: textLeading, y: Layout.metaTop(islandBottom: islandBottom), width: 90, height: Layout.metaHeight)
-        count.frame = CGRect(x: buttonX - 40, y: Layout.metaTop(islandBottom: islandBottom), width: 34, height: Layout.metaHeight)
+        let rightEdge = bounds.width - max(inset, 20)
+        close.frame = CGRect(x: inset - 5, y: inset - 5, width: Layout.badgeSize, height: Layout.badgeSize)
+        now.frame = CGRect(x: textLeading, y: Layout.metaTop(islandBottom: islandBottom), width: 110, height: Layout.metaHeight)
+        count.frame = CGRect(x: rightEdge - 34, y: Layout.metaTop(islandBottom: islandBottom), width: 34, height: Layout.metaHeight)
         line.frame = CGRect(x: textLeading, y: Layout.lineTop(islandBottom: islandBottom),
-                            width: buttonX - 8 - textLeading, height: Layout.lineHeight)
+                            width: rightEdge - textLeading, height: Layout.lineHeight)
+        if !singleLine {
+            // Expanded shape: icon and close button are centred on the whole card with mirrored
+            // 20 pt insets, framing the text block like an iOS banner.
+            let edge: CGFloat = 20
+            icon.frame = CGRect(x: edge, y: (bounds.height - Layout.iconSize) / 2,
+                                width: Layout.iconSize, height: Layout.iconSize).insetBy(dx: -bleed, dy: -bleed)
+            let leading = edge + Layout.iconSize + 14
+            let iconY = (bounds.height - Layout.iconSize) / 2
+            close.frame = CGRect(x: edge - 5, y: iconY - 5, width: Layout.badgeSize, height: Layout.badgeSize)
+            let closeX = bounds.width - edge + 10
+            now.frame.origin.x = leading
+            line.frame = CGRect(x: leading, y: line.frame.minY, width: closeX - 10 - leading, height: line.frame.height)
+            count.frame.origin.x = closeX - 40
+            let bodyTop = Layout.lineTop(islandBottom: islandBottom) + Layout.lineHeight + Layout.bodyGap
+            bodyField.frame = CGRect(x: leading, y: bodyTop, width: closeX - 10 - leading,
+                                     height: Layout.bodyHeight(bodyField.stringValue))
+            bodyField.preferredMaxLayoutWidth = bodyField.frame.width
+            return
+        }
+        if !singleLine {
+            let bodyTop = Layout.lineTop(islandBottom: islandBottom) + Layout.lineHeight + Layout.bodyGap
+            bodyField.frame = CGRect(x: textLeading, y: bodyTop, width: bounds.width - textLeading - 24,
+                                     height: Layout.bodyHeight(bodyField.stringValue))
+            bodyField.preferredMaxLayoutWidth = bodyField.frame.width
+        }
     }
 
     override func layout() {
@@ -348,8 +432,21 @@ private final class IslandNotificationCard: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { isHovered = true; close.animator().alphaValue = 1; onHoverChange() }
-    override func mouseExited(with event: NSEvent) { isHovered = false; close.animator().alphaValue = 0.6; onHoverChange() }
+    override func mouseExited(with event: NSEvent) { isHovered = false; close.animator().alphaValue = 0; onHoverChange() }
     override func mouseUp(with event: NSEvent) { onOpen() }
+
+    private var swipeTotal: CGFloat = 0
+    private var swipeConsumed = false
+    /// Two-finger swipe up (or a wheel flick up) sends the card back into the island.
+    override func scrollWheel(with event: NSEvent) {
+        if event.phase == .began || (event.phase.isEmpty && event.momentumPhase.isEmpty) { swipeTotal = 0; swipeConsumed = false }
+        guard !swipeConsumed, event.momentumPhase.isEmpty else { return }
+        // Finger direction independent of the natural-scrolling setting; positive = fingers moving up.
+        let up = event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY : event.scrollingDeltaY
+        swipeTotal += event.hasPreciseScrollingDeltas ? up : up * 10
+        if swipeTotal > 24 { swipeConsumed = true; onClose() }
+        if event.phase == .ended || event.phase == .cancelled { swipeTotal = 0 }
+    }
     override func accessibilityPerformPress() -> Bool { onOpen(); return true }
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { onClose() }

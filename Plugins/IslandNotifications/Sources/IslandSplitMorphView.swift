@@ -50,7 +50,7 @@ final class IslandSplitMorphView: NSView {
         surface.frame = bounds
         shadowView.frame = bounds
         // Only the emerging capsule casts a shadow; the system owns the upper pill.
-        shadowView.layer?.shadowPath = NotchSurfacePath.make(in: capsule, radius: min(capsule.width, capsule.height) / 2)
+        shadowView.layer?.shadowPath = NotchSurfacePath.make(in: capsule, radius: geometry.radius(for: capsule, heightFraction: reduceMotion ? 1 : model.height.value))
         shadowView.layer?.shadowOpacity = Float(0.38 * NotchMorphModel.smoothstep(0.2, 1, model.height.value))
         mask.frame = bounds
         mask.path = path

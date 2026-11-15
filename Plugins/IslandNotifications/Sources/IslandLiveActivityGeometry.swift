@@ -48,6 +48,15 @@ struct IslandSplitGeometry {
     static let margin: CGFloat = 28
     let activity: CGRect
     let expandedSize: CGSize
+    /// Matches camera mode: one-line cards stay a pill, longer cards relax to the expanded radius.
+    var staysPill = true
+
+    func radius(for rect: CGRect, heightFraction: Double) -> CGFloat {
+        let pill = min(rect.width, rect.height) / 2
+        guard !staysPill else { return pill }
+        let settle = NotchMorphModel.smoothstep(0.12, 1, heightFraction)
+        return min(NotchMorphMetrics.lerp(pill, NotchMorphMetrics.expandedCornerRadius, settle), pill)
+    }
 
     var windowFrame: CGRect {
         let width = max(activity.width, expandedSize.width) + Self.margin * 2
@@ -67,7 +76,9 @@ struct IslandSplitGeometry {
         // Move the top ahead of the growing height so a visible neck stretches
         // before detachment. The spring's small overshoot survives at the endpoint.
         let travel = h + 0.35 * sin(.pi * min(h, 1))
-        let width = max(2, NotchMorphMetrics.lerp(source.width, destination.width, widthFraction))
+        // Widen only as the capsule travels out from under the system pill, so it never
+        // shows black "ears" beside the music island while still overlapping it.
+        let width = max(2, NotchMorphMetrics.lerp(source.width, destination.width, min(widthFraction, h)))
         let height = max(2, NotchMorphMetrics.lerp(source.height, destination.height, h))
         let top = NotchMorphMetrics.lerp(source.maxY, destination.maxY, travel)
         return CGRect(x: source.midX - width / 2, y: top - height, width: width, height: height)
@@ -82,8 +93,10 @@ struct IslandSplitGeometry {
     func path(widthFraction: Double, heightFraction: Double, reduceMotion: Bool = false) -> CGPath {
         let lower = reduceMotion ? destination : capsule(widthFraction: widthFraction, heightFraction: heightFraction)
         let path = CGMutablePath()
-        path.addPath(NotchSurfacePath.make(in: lower, radius: min(lower.width, lower.height) / 2))
-        guard !reduceMotion else { return path }
+        path.addPath(NotchSurfacePath.make(in: lower, radius: radius(for: lower, heightFraction: reduceMotion ? 1 : heightFraction)))
+        // The hidden copy of the system pill is only needed while the neck attaches the card.
+        // Dropping it once detached avoids a stray black capsule if the system island changes.
+        guard !reduceMotion, heightFraction < 0.97 else { return path }
         // This capsule is occluded by the system island, including at both endpoints.
         path.addPath(NotchSurfacePath.make(in: source, radius: min(source.width, source.height) / 2))
         let width = neckWidth(heightFraction: heightFraction, reduceMotion: false)
