@@ -200,18 +200,28 @@ final class IslandNotificationObserver {
     private var session: IslandAXSession?
     private var generation = 0
     private var starting = false
+    private var retry: DispatchWorkItem?
+    private var processSource: DispatchSourceProcess?
     private(set) var pid: pid_t?
     private var pendingElements: [IslandAXElement] = []
     private var flush: DispatchWorkItem?
 
-    func start(onAttached: @escaping () -> Void) {
-        guard session == nil, !starting, AXIsProcessTrusted(),
-              let app = NSWorkspace.shared.runningApplications.first(where: {
-                  $0.bundleURL?.path == "/System/Library/CoreServices/NotificationCenter.app"
-              }) else { return }
+    func start(onAttached: @escaping () -> Void, onExit: @escaping () -> Void) {
+        guard session == nil, !starting, retry == nil else { return }
+        attach(remaining: 10, generation: generation, onAttached: onAttached, onExit: onExit)
+    }
+
+    private func attach(remaining: Int, generation: Int,
+                        onAttached: @escaping () -> Void, onExit: @escaping () -> Void) {
+        guard self.generation == generation, AXIsProcessTrusted() else { return }
+        guard let app = NSWorkspace.shared.runningApplications.first(where: {
+            $0.bundleURL?.path == "/System/Library/CoreServices/NotificationCenter.app"
+        }) else {
+            scheduleRetry(remaining: remaining, generation: generation, onAttached: onAttached, onExit: onExit)
+            return
+        }
         starting = true
         let pid = app.processIdentifier
-        let generation = generation
         // Keep self alive until registration either attaches or removes its context.
         let context = UInt(bitPattern: Unmanaged.passUnretained(self).toOpaque())
         Task {
@@ -238,12 +248,37 @@ final class IslandNotificationObserver {
                 return
             }
             starting = false
-            guard let next else { return }
+            guard let next else {
+                scheduleRetry(remaining: remaining, generation: generation, onAttached: onAttached, onExit: onExit)
+                return
+            }
             session = next
             self.pid = pid
             CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(next.observer), .commonModes)
+            let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+            source.setEventHandler { [weak owner = self] in
+                MainActor.assumeIsolated {
+                    guard let owner, owner.generation == generation else { return }
+                    owner.stop()
+                    onExit()
+                }
+            }
+            processSource = source
+            source.resume()
             onAttached()
         }
+    }
+
+    private func scheduleRetry(remaining: Int, generation: Int,
+                               onAttached: @escaping () -> Void, onExit: @escaping () -> Void) {
+        guard remaining > 1, self.generation == generation else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.generation == generation else { return }
+            self.retry = nil
+            self.attach(remaining: remaining - 1, generation: generation, onAttached: onAttached, onExit: onExit)
+        }
+        retry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200), execute: work)
     }
 
     func windows() async -> [IslandAXElement] {
@@ -292,6 +327,8 @@ final class IslandNotificationObserver {
 
     func stop() {
         generation += 1; starting = false
+        retry?.cancel(); retry = nil
+        processSource?.cancel(); processSource = nil
         flush?.cancel(); flush = nil; pendingElements.removeAll()
         if let session {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(session.observer), .commonModes)

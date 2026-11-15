@@ -32,6 +32,7 @@ final class IslandNotificationsController {
     private var lastMaintenance: TimeInterval = 0
     private var localeSubscription: AnyCancellable?
     private var appObservers: [NSObjectProtocol] = []
+    private var workspaceObserver: NSObjectProtocol?
 
     init(storage: any PluginStorage, localization: PluginLocalization) {
         self.storage = storage
@@ -56,6 +57,13 @@ final class IslandNotificationsController {
                 }
             })
         }
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.bundleURL?.path == "/System/Library/CoreServices/NotificationCenter.app" else { return }
+            MainActor.assumeIsolated { self?.refresh() }
+        }
         refresh()
     }
 
@@ -75,7 +83,11 @@ final class IslandNotificationsController {
         updateTimer()
         guard trusted, anchor != nil else { stop(); onStateChange?(); return }
         if observer.pid == nil {
-            observer.start { [weak self] in self?.recoverStrandedWindows() }
+            observer.start(onAttached: { [weak self] in self?.recoverStrandedWindows() }, onExit: { [weak self] in
+                guard let self else { return }
+                self.stop()
+                self.refresh()
+            })
         }
         onStateChange?()
     }
@@ -154,6 +166,8 @@ final class IslandNotificationsController {
         active = false
         for token in appObservers { NotificationCenter.default.removeObserver(token) }
         appObservers.removeAll()
+        if let workspaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver) }
+        workspaceObserver = nil
         stop()
     }
 
@@ -299,10 +313,6 @@ final class IslandNotificationsController {
         let nextAnchor = Self.notchAnchor()
         if currentTrust != trusted || nextAnchor != anchor { refresh(); return }
         guard enabled, trusted, let anchor else { return }
-        if let pid = observer.pid, NSRunningApplication(processIdentifier: pid)?.isTerminated != false {
-            stop(); refresh(); return
-        }
-        if observer.pid == nil { refresh(); return }
         let now = ProcessInfo.processInfo.systemUptime
         if now - lastMaintenance >= 1 {
             // Prune expired AX elements without discarding queued title/body snapshots.
