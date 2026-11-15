@@ -17,7 +17,11 @@ final class IslandNotificationsController {
     private let logger = Logger(subsystem: "MacTools.IslandNotifications", category: "lifecycle")
     private var queue = IslandNotificationQueue<IslandNotification>()
     private var hidden: [IslandNotification] = []
-    private var ignored: [AXUIElement] = []
+    private var ignored: [IslandAXElement] = []
+    private var receiving: [IslandAXElement] = []
+    private var pending: [IslandAXElement] = []
+    private var generation = 0
+    private var ready = false
     private var lifetime: IslandNotificationLifetime?
     private var closing = false
     private var anchor: CGRect?
@@ -70,29 +74,38 @@ final class IslandNotificationsController {
         }
         updateTimer()
         guard trusted, anchor != nil else { stop(); onStateChange?(); return }
-        if observer.pid == nil, observer.start() {
-            recoverStrandedWindows()
-            // Leave pre-existing native notifications alone when enabling/restarting.
-            ignored = observer.windows.flatMap { IslandAXWindowSnapshot(window: $0).groups.map(\.element) }
+        if observer.pid == nil {
+            observer.start { [weak self] in self?.recoverStrandedWindows() }
         }
         onStateChange?()
     }
 
     private func recoverStrandedWindows() {
-        // AX uses top-left display coordinates, unlike AppKit's bottom-left frames.
         guard let anchor, let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor) }),
               let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return }
         let normalPosition = CGDisplayBounds(id.uint32Value).origin
-        for window in observer.windows {
-            let snapshot = IslandAXWindowSnapshot(window: window)
-            guard IslandMovePolicy.allowsRecovery(position: IslandAX.position(window), desktopMinX: Self.desktopMinX,
-                                                  notificationCount: snapshot.groups.count,
-                                                  hasUnexpectedContent: snapshot.unexpected, complete: snapshot.complete) else { continue }
-            if IslandAX.move(window, to: normalPosition) {
-                logger.info("Recovered a stranded notification window")
-            } else {
-                logger.error("Could not recover a stranded notification window")
+        let desktopMinX = Self.desktopMinX
+        let generation = generation
+        let logger = logger
+        Task {
+            let windows = await observer.windows()
+            let existing = await IslandAX.run {
+                var existing: [IslandAXElement] = []
+                for window in windows {
+                    let snapshot = IslandAXWindowSnapshot(window: window.value)
+                    if IslandMovePolicy.allowsRecovery(position: IslandAX.position(window.value), desktopMinX: desktopMinX,
+                                                       notificationCount: snapshot.groups.count,
+                                                       hasUnexpectedContent: snapshot.unexpected, complete: snapshot.complete) {
+                        if IslandAX.move(window.value, to: normalPosition) { logger.info("Recovered a stranded notification window") }
+                        else { logger.error("Could not recover a stranded notification window") }
+                    }
+                    existing += snapshot.groups.map { IslandAXElement(value: $0.element) }
+                }
+                return existing
             }
+            guard self.generation == generation else { return }
+            ignored = existing
+            ready = true
         }
     }
 
@@ -147,48 +160,80 @@ final class IslandNotificationsController {
     isolated deinit { deactivate() }
 
     private func stop() {
+        generation += 1; ready = false; receiving.removeAll(); pending.removeAll()
         observer.stop()
         presenter.hide()
-        // A window can contain several alerts. Restore each live window once.
-        var restored: [AXUIElement] = []
-        for notification in hidden where notification.style == .persistent {
-            guard !restored.contains(where: { CFEqual($0, notification.window) }),
-                  !IslandAX.isInvalid(notification.element) else { continue }
-            // A transient AX read failure must not discard our restoration obligation.
-            if let position = IslandAX.position(notification.window), position.x >= Self.desktopMinX - 5000 { continue }
-            if !IslandAX.move(notification.window, to: notification.originalPosition) {
-                logger.error("Could not restore a hidden persistent notification window")
+        let hidden = hidden
+        let desktopMinX = Self.desktopMinX
+        let logger = logger
+        Task { @IslandAXExecutor in
+            var restored: [AXUIElement] = []
+            for notification in hidden where notification.style == .persistent {
+                guard !restored.contains(where: { CFEqual($0, notification.window) }),
+                      !IslandAX.isInvalid(notification.element) else { continue }
+                if let position = IslandAX.position(notification.window), position.x >= desktopMinX - 5000 { continue }
+                if !IslandAX.move(notification.window, to: notification.originalPosition) {
+                    logger.error("Could not restore a hidden persistent notification window")
+                }
+                restored.append(notification.window)
             }
-            restored.append(notification.window)
         }
-        hidden.removeAll(); ignored.removeAll(); queue.removeAll()
+        self.hidden.removeAll(); ignored.removeAll(); queue.removeAll()
         lifetimeTimer?.invalidate(); lifetimeTimer = nil
         lifetime = nil; closing = false; blocked = false
         updateTimer()
     }
 
-    private func receive(_ window: AXUIElement) {
-        // Recheck live hardware/permission at the mutation boundary, including a lid closure.
-        guard active, let anchor = Self.notchAnchor(), anchor == self.anchor else { return }
-        let snapshot = IslandAXWindowSnapshot(window: window)
-        guard IslandMovePolicy.allowsMove(enabled: enabled, trusted: AXIsProcessTrusted(), hasNotch: true,
-                                         notificationCount: snapshot.groups.count,
-                                         hasUnexpectedContent: snapshot.unexpected, complete: snapshot.complete),
-              !snapshot.groups.contains(where: { group in ignored.contains { CFEqual($0, group.element) } }) else { return }
-        let fresh = snapshot.groups.filter { group in !hidden.contains { CFEqual($0.element, group.element) } }
-        guard !fresh.isEmpty, let position = IslandAX.position(window) else { return }
-        guard IslandAX.isPositionSettable(window) else { return }
-        let original = hidden.first(where: { CFEqual($0.window, window) })?.originalPosition ?? position
-        guard IslandAX.move(window, to: Self.offscreenPosition) else { return }
-        for group in fresh {
-            let notification = IslandNotification(element: group.element, window: window, originalPosition: original,
-                                                  style: group.style, title: group.title, body: group.body, identityHints: group.hints)
-            hidden.append(notification)
-            notification.resolveIdentity()
-            queue.append(notification)
+    private func receive(_ window: IslandAXElement) {
+        guard active, ready else { return }
+        if receiving.contains(where: { CFEqual($0.value, window.value) }) {
+            if !pending.contains(where: { CFEqual($0.value, window.value) }) { pending.append(window) }
+            return
         }
-        presenter.updateCount(queue.waiting.count)
-        presentNext()
+        receiving.append(window)
+        let generation = generation
+        Task {
+            defer {
+                if self.generation == generation {
+                    receiving.removeAll { CFEqual($0.value, window.value) }
+                    if pending.contains(where: { CFEqual($0.value, window.value) }) {
+                        pending.removeAll { CFEqual($0.value, window.value) }
+                        receive(window)
+                    }
+                }
+            }
+            let snapshot = await IslandAX.run { IslandAXWindowSnapshot(window: window.value) }
+            // Check live hardware/permission immediately before submitting the mutation.
+            guard self.generation == generation, active, let anchor = Self.notchAnchor(), anchor == self.anchor,
+                  IslandMovePolicy.allowsMove(enabled: enabled, trusted: AXIsProcessTrusted(), hasNotch: true,
+                                             notificationCount: snapshot.groups.count,
+                                             hasUnexpectedContent: snapshot.unexpected, complete: snapshot.complete),
+                  !snapshot.groups.contains(where: { group in ignored.contains { CFEqual($0.value, group.element) } }) else { return }
+            let fresh = snapshot.groups.filter { group in !hidden.contains { CFEqual($0.element, group.element) } }
+            guard !fresh.isEmpty else { return }
+            let prior = hidden.first(where: { CFEqual($0.window, window.value) })?.originalPosition
+            let offscreen = Self.offscreenPosition
+            let original = await IslandAX.run { () -> CGPoint? in
+                guard AXIsProcessTrusted(), let position = IslandAX.position(window.value),
+                      IslandAX.isPositionSettable(window.value), IslandAX.move(window.value, to: offscreen) else { return nil }
+                return prior ?? position
+            }
+            guard let original else { return }
+            guard self.generation == generation else {
+                // Disable/display changes can race an in-flight move. Roll it back.
+                _ = await IslandAX.move(window.value, to: original)
+                return
+            }
+            for group in fresh {
+                let notification = IslandNotification(element: group.element, window: window.value, originalPosition: original,
+                                                      style: group.style, title: group.title, body: group.body, identityHints: group.hints)
+                hidden.append(notification)
+                notification.resolveIdentity()
+                queue.append(notification)
+            }
+            presenter.updateCount(queue.waiting.count)
+            presentNext()
+        }
     }
 
     private func presentNext() {
@@ -210,31 +255,41 @@ final class IslandNotificationsController {
 
     private func openCurrent() {
         guard !closing, let notification = queue.current else { return }
-        let opened = IslandAX.perform("Show", on: notification.element)
-        if !opened, let url = notification.appURL {
-            let configuration = NSWorkspace.OpenConfiguration()
-            NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+        closing = true
+        lifetimeTimer?.invalidate(); lifetimeTimer = nil
+        let generation = generation
+        Task {
+            let opened = await IslandAX.perform("Show", on: notification.element)
+            guard self.generation == generation else { return }
+            if !opened, let url = notification.appURL {
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
+            }
+            closing = false
+            finishCurrent(dismissNative: !opened)
         }
-        // A successful Show may be asynchronous. If it fails, use the card-close
-        // path so an app fallback cannot leave a persistent alert hidden.
-        finishCurrent(dismissNative: !opened)
     }
 
     private func finishCurrent(dismissNative: Bool) {
         guard !closing, let notification = queue.current else { return }
-        if dismissNative, notification.style == .persistent, isStillHidden(notification) {
-            // Retain its identity until AX removes it to avoid duplicate creation callbacks.
-            if !IslandAX.perform("Close", on: notification.element) {
-                // If the native action fails, put the alert back rather than strand it.
-                _ = IslandAX.move(notification.window, to: notification.originalPosition)
-            }
-        }
         closing = true
         lifetimeTimer?.invalidate(); lifetimeTimer = nil
-        presenter.dismiss { [weak self] in
-            guard let self else { return }
-            queue.finish(); lifetime = nil; closing = false
-            presentNext()
+        let generation = generation
+        let desktopMinX = Self.desktopMinX
+        Task {
+            if dismissNative, notification.style == .persistent {
+                await IslandAX.run {
+                    if let position = IslandAX.position(notification.window), position.x < desktopMinX - 5000,
+                       !IslandAX.perform("Close", on: notification.element) {
+                        _ = IslandAX.move(notification.window, to: notification.originalPosition)
+                    }
+                }
+            }
+            guard self.generation == generation else { return }
+            presenter.dismiss { [weak controller = self] in
+                guard let self = controller else { return }
+                self.queue.finish(); self.lifetime = nil; self.closing = false
+                self.presentNext()
+            }
         }
     }
 
@@ -251,8 +306,20 @@ final class IslandNotificationsController {
         let now = ProcessInfo.processInfo.systemUptime
         if now - lastMaintenance >= 1 {
             // Prune expired AX elements without discarding queued title/body snapshots.
-            hidden.removeAll { IslandAX.isInvalid($0.element) }
-            ignored.removeAll { IslandAX.isInvalid($0) }
+            let hidden = hidden
+            let ignored = ignored
+            let generation = generation
+            Task {
+                let invalid = await IslandAX.run {
+                    hidden.filter { IslandAX.isInvalid($0.element) }
+                }
+                let invalidIgnored = await IslandAX.run {
+                    ignored.filter { IslandAX.isInvalid($0.value) }
+                }
+                guard self.generation == generation else { return }
+                self.hidden.removeAll { item in invalid.contains { $0 === item } }
+                self.ignored.removeAll { item in invalidIgnored.contains { CFEqual($0.value, item.value) } }
+            }
             lastMaintenance = now
         }
         let wasBlocked = blocked
@@ -262,11 +329,6 @@ final class IslandNotificationsController {
             else if presenter.window == nil { show(notification, anchor: anchor) }
             if blocked != wasBlocked { updateLifetime() }
         } else { presentNext() }
-    }
-
-    private func isStillHidden(_ notification: IslandNotification) -> Bool {
-        guard let position = IslandAX.position(notification.window) else { return false }
-        return position.x < Self.desktopMinX - 5000
     }
 
     private static var desktopMinX: CGFloat { NSScreen.screens.map(\.frame.minX).min() ?? 0 }

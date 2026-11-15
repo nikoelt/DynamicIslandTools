@@ -4,4 +4,4 @@ type: fixed
 area: Dynamic Island Notifications
 ---
 
-Limit delays from unresponsive Notification Centre windows and alerts.
+Keep Dynamic Island notifications responsive when Notification Centre windows or alerts stop responding.

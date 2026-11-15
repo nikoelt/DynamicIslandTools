@@ -2,15 +2,28 @@ import AppKit
 import ApplicationServices
 import OSLog
 
-@MainActor
+// All cross-process AX messaging runs on this serial executor, never on the UI actor.
+@globalActor
+actor IslandAXExecutor {
+    static let shared = IslandAXExecutor()
+}
+
+struct IslandAXElement: @unchecked Sendable {
+    let value: AXUIElement
+}
+
+@IslandAXExecutor
 enum IslandAX {
-    static func setMessagingTimeout(_ element: AXUIElement) {
+    static func run<T: Sendable>(_ operation: @IslandAXExecutor @Sendable () -> T) -> T { operation() }
+
+    @discardableResult
+    static func setMessagingTimeout(_ element: AXUIElement) -> Bool {
         // Elements returned by AX reads and callbacks do not inherit the app timeout.
-        AXUIElementSetMessagingTimeout(element, 0.05)
+        return AXUIElementSetMessagingTimeout(element, 0.05) == .success
     }
 
     static func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
-        setMessagingTimeout(element)
+        guard setMessagingTimeout(element) else { return nil }
         var result: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &result) == .success else { return nil }
         return result
@@ -21,7 +34,7 @@ enum IslandAX {
     }
 
     static func children(_ element: AXUIElement) -> [AXUIElement]? {
-        setMessagingTimeout(element)
+        guard setMessagingTimeout(element) else { return nil }
         var result: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &result)
         if error == .noValue || error == .attributeUnsupported { return [] }
@@ -36,7 +49,7 @@ enum IslandAX {
     }
 
     static func isInvalid(_ element: AXUIElement) -> Bool {
-        setMessagingTimeout(element)
+        guard setMessagingTimeout(element) else { return false }
         var result: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &result) == .invalidUIElement
     }
@@ -51,14 +64,14 @@ enum IslandAX {
     }
 
     static func move(_ window: AXUIElement, to point: CGPoint) -> Bool {
-        setMessagingTimeout(window)
+        guard setMessagingTimeout(window) else { return false }
         var point = point
         guard let value = AXValueCreate(.cgPoint, &point) else { return false }
         return AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value) == .success
     }
 
     static func perform(_ name: String, on element: AXUIElement) -> Bool {
-        setMessagingTimeout(element)
+        guard setMessagingTimeout(element) else { return false }
         var raw: CFArray?
         guard AXUIElementCopyActionNames(element, &raw) == .success,
               let actions = raw as? [String],
@@ -67,14 +80,14 @@ enum IslandAX {
     }
 
     static func isPositionSettable(_ window: AXUIElement) -> Bool {
-        setMessagingTimeout(window)
+        guard setMessagingTimeout(window) else { return false }
         var settable = DarwinBoolean(false)
         return AXUIElementIsAttributeSettable(window, kAXPositionAttribute as CFString, &settable) == .success && settable.boolValue
     }
 }
 
-@MainActor
-final class IslandNotification {
+// AX handles and captured content are immutable; UI metadata stays on MainActor.
+final class IslandNotification: @unchecked Sendable {
     let element: AXUIElement
     let window: AXUIElement
     let originalPosition: CGPoint
@@ -82,9 +95,9 @@ final class IslandNotification {
     let title: String
     let body: String
     let identityHints: [String]
-    var appURL: URL?
-    var appName: String?
-    var appIcon: NSImage?
+    @MainActor var appURL: URL?
+    @MainActor var appName: String?
+    @MainActor var appIcon: NSImage?
 
     init(element: AXUIElement, window: AXUIElement, originalPosition: CGPoint,
          style: IslandNotificationStyle, title: String, body: String, identityHints: [String]) {
@@ -97,7 +110,7 @@ final class IslandNotification {
         self.identityHints = identityHints
     }
 
-    func resolveIdentity() {
+    @MainActor func resolveIdentity() {
         // The probe exposes no app identity in its two static-text children. Use
         // only explicit AX metadata matching a real bundle/name; never guess from text.
         for hint in identityHints where !hint.isEmpty {
@@ -116,8 +129,7 @@ final class IslandNotification {
 }
 
 /// A complete structural read is required before moving a full-screen AX window.
-@MainActor
-struct IslandAXWindowSnapshot {
+struct IslandAXWindowSnapshot: @unchecked Sendable {
     struct Group {
         let element: AXUIElement
         let style: IslandNotificationStyle
@@ -129,7 +141,7 @@ struct IslandAXWindowSnapshot {
     var unexpected = false
     var complete = true
 
-    init(window: AXUIElement) {
+    @IslandAXExecutor init(window: AXUIElement) {
         var budget = 300
         func walk(_ element: AXUIElement, depth: Int) {
             guard complete, !unexpected else { return }
@@ -172,67 +184,120 @@ struct IslandAXWindowSnapshot {
     }
 }
 
+// The run-loop source is managed on main; registration and removal can message
+// the remote process, so they belong to the AX executor too.
+private final class IslandAXSession: @unchecked Sendable {
+    let observer: AXObserver
+    let application: AXUIElement
+    init(observer: AXObserver, application: AXUIElement) {
+        self.observer = observer; self.application = application
+    }
+}
+
 @MainActor
 final class IslandNotificationObserver {
-    var onWindow: ((AXUIElement) -> Void)?
-    private var observer: AXObserver?
-    private var application: AXUIElement?
+    var onWindow: ((IslandAXElement) -> Void)?
+    private var session: IslandAXSession?
+    private var generation = 0
+    private var starting = false
     private(set) var pid: pid_t?
-    private var pendingWindows: [AXUIElement] = []
+    private var pendingElements: [IslandAXElement] = []
     private var flush: DispatchWorkItem?
 
-    func start() -> Bool {
-        guard observer == nil else { return true }
-        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.runningApplications.first(where: {
-            $0.bundleURL?.path == "/System/Library/CoreServices/NotificationCenter.app"
-        }) else { return false }
-        let application = AXUIElementCreateApplication(app.processIdentifier)
-        IslandAX.setMessagingTimeout(application)
-        var observer: AXObserver?
-        let status = AXObserverCreate(app.processIdentifier, { _, element, _, context in
-            guard let context else { return }
-            MainActor.assumeIsolated {
-                Unmanaged<IslandNotificationObserver>.fromOpaque(context).takeUnretainedValue().created(element)
+    func start(onAttached: @escaping () -> Void) {
+        guard session == nil, !starting, AXIsProcessTrusted(),
+              let app = NSWorkspace.shared.runningApplications.first(where: {
+                  $0.bundleURL?.path == "/System/Library/CoreServices/NotificationCenter.app"
+              }) else { return }
+        starting = true
+        let pid = app.processIdentifier
+        let generation = generation
+        // Keep self alive until registration either attaches or removes its context.
+        let context = UInt(bitPattern: Unmanaged.passUnretained(self).toOpaque())
+        Task {
+            let next = await IslandAX.run { () -> IslandAXSession? in
+                let application = AXUIElementCreateApplication(pid)
+                guard IslandAX.setMessagingTimeout(application) else { return nil }
+                var observer: AXObserver?
+                let status = AXObserverCreate(pid, { _, element, _, context in
+                    guard let context else { return }
+                    let address = UInt(bitPattern: context)
+                    let element = IslandAXElement(value: element)
+                    MainActor.assumeIsolated {
+                        guard let context = UnsafeMutableRawPointer(bitPattern: address) else { return }
+                        Unmanaged<IslandNotificationObserver>.fromOpaque(context).takeUnretainedValue().created(element.value)
+                    }
+                }, &observer)
+                guard status == .success, let observer,
+                      AXObserverAddNotification(observer, application, kAXCreatedNotification as CFString,
+                                                UnsafeMutableRawPointer(bitPattern: context)) == .success else { return nil }
+                return IslandAXSession(observer: observer, application: application)
             }
-        }, &observer)
-        guard status == .success, let observer else { return false }
-        let context = Unmanaged.passUnretained(self).toOpaque()
-        guard AXObserverAddNotification(observer, application, kAXCreatedNotification as CFString, context) == .success else { return false }
-        self.observer = observer
-        self.application = application
-        pid = app.processIdentifier
-        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
-        return true
+            guard self.generation == generation else {
+                if let next { await Self.remove(next) }
+                return
+            }
+            starting = false
+            guard let next else { return }
+            session = next
+            self.pid = pid
+            CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(next.observer), .commonModes)
+            onAttached()
+        }
     }
 
-    var windows: [AXUIElement] {
-        guard let application else { return [] }
-        return IslandAX.value(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    func windows() async -> [IslandAXElement] {
+        guard let session else { return [] }
+        return await IslandAX.run {
+            (IslandAX.value(session.application, kAXWindowsAttribute) as? [AXUIElement] ?? []).map { IslandAXElement(value: $0) }
+        }
     }
 
     private func created(_ element: AXUIElement) {
-        guard let window = IslandAX.containingWindow(element) else { return }
-        if !pendingWindows.contains(where: { CFEqual($0, window) }) { pendingWindows.append(window) }
+        if !pendingElements.contains(where: { CFEqual($0.value, element) }) { pendingElements.append(IslandAXElement(value: element)) }
         guard flush == nil else { return }
+        let generation = generation
         // Fixed from the first event: a busy event stream must not postpone hiding.
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.observer != nil else { return }
-            let windows = self.pendingWindows
-            self.pendingWindows.removeAll()
+            guard let self, self.session != nil, self.generation == generation else { return }
+            let elements = self.pendingElements
+            self.pendingElements.removeAll()
             self.flush = nil
-            for window in windows { self.onWindow?(window) }
+            Task {
+                let windows = await IslandAX.run {
+                    var windows: [IslandAXElement] = []
+                    for element in elements {
+                        if let window = IslandAX.containingWindow(element.value),
+                           !windows.contains(where: { CFEqual($0.value, window) }) {
+                            windows.append(IslandAXElement(value: window))
+                        }
+                    }
+                    return windows
+                }
+                guard self.generation == generation else { return }
+                for window in windows { self.onWindow?(window) }
+            }
         }
         flush = work
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(2), execute: work)
     }
 
-    func stop() {
-        flush?.cancel(); flush = nil; pendingWindows.removeAll()
-        if let observer {
-            if let application { AXObserverRemoveNotification(observer, application, kAXCreatedNotification as CFString) }
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+    private static func remove(_ session: IslandAXSession) async {
+        await IslandAX.run {
+            if IslandAX.setMessagingTimeout(session.application) {
+                AXObserverRemoveNotification(session.observer, session.application, kAXCreatedNotification as CFString)
+            }
         }
-        observer = nil; application = nil; pid = nil
+    }
+
+    func stop() {
+        generation += 1; starting = false
+        flush?.cancel(); flush = nil; pendingElements.removeAll()
+        if let session {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(session.observer), .commonModes)
+            Task { await Self.remove(session) }
+        }
+        session = nil; pid = nil
     }
 
     isolated deinit { stop() }
