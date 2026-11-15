@@ -14,6 +14,11 @@ enum IslandNotificationStyle: Equatable {
 }
 
 enum IslandMovePolicy {
+    static func originalPosition(position: CGPoint, prior: CGPoint?, desktopMinX: CGFloat,
+                                 normalPosition: CGPoint) -> CGPoint {
+        prior ?? (position.x < desktopMinX - 5000 ? normalPosition : position)
+    }
+
     static func allowsRecovery(position: CGPoint?, desktopMinX: CGFloat,
                                notificationCount: Int, hasUnexpectedContent: Bool, complete: Bool) -> Bool {
         guard let position, position.x.isFinite, position.y.isFinite else { return false }

@@ -96,9 +96,7 @@ final class IslandNotificationsController {
     }
 
     private func recoverStrandedWindows() {
-        guard let anchor, let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor) }),
-              let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return }
-        let normalPosition = CGDisplayBounds(id.uint32Value).origin
+        guard let anchor, let normalPosition = Self.normalPosition(for: anchor) else { return }
         let desktopMinX = Self.desktopMinX
         let generation = generation
         let logger = logger
@@ -219,7 +217,7 @@ final class IslandNotificationsController {
                         !snapshot.groups.contains { CFEqual($0.element, item.element) }
                 }
             }
-            guard nextAnchor != nil,
+            guard let nextAnchor, let normalPosition = Self.normalPosition(for: nextAnchor),
                   IslandMovePolicy.allowsMove(enabled: enabled, trusted: currentTrust, hasNotch: true,
                                              notificationCount: snapshot.groups.count,
                                              hasUnexpectedContent: snapshot.unexpected, complete: snapshot.complete),
@@ -228,10 +226,12 @@ final class IslandNotificationsController {
             guard !fresh.isEmpty else { return }
             let prior = hidden.first(where: { CFEqual($0.window, window.value) })?.originalPosition
             let offscreen = Self.offscreenPosition
+            let desktopMinX = Self.desktopMinX
             let original = await IslandAX.run { () -> CGPoint? in
                 guard AXIsProcessTrusted(), let position = IslandAX.position(window.value),
                       IslandAX.isPositionSettable(window.value), IslandAX.move(window.value, to: offscreen) else { return nil }
-                return prior ?? position
+                return IslandMovePolicy.originalPosition(position: position, prior: prior,
+                                                         desktopMinX: desktopMinX, normalPosition: normalPosition)
             }
             guard let original else { return }
             guard self.generation == generation else {
@@ -337,6 +337,12 @@ final class IslandNotificationsController {
 
     private static var desktopMinX: CGFloat { NSScreen.screens.map(\.frame.minX).min() ?? 0 }
     private static var offscreenPosition: CGPoint { CGPoint(x: desktopMinX - 100_000, y: -100_000) }
+
+    private static func normalPosition(for anchor: CGRect) -> CGPoint? {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor) }),
+              let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+        return CGDisplayBounds(id.uint32Value).origin
+    }
 
     private static func notchAnchor() -> CGRect? {
         for screen in NSScreen.screens {

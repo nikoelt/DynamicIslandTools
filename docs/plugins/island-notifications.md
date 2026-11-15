@@ -8,7 +8,7 @@ Temporary cards expire after five visible seconds, pausing on hover or while the
 
 The plugin resolves app identity only from explicit AX metadata matching an installed application. If macOS provides none, it displays title and body alone. Native temporary AX elements may expire before a hovered or queued card is clicked; an exact-item action is then unavailable, and app activation is possible only when identity was exposed.
 
-Disabling, deactivation, loss of the built-in screen, and normal app termination restore surviving hidden persistent windows to their original positions. Deactivation and normal termination complete restoration synchronously, with a 0.05-second timeout per AX operation. Forced termination cannot run cleanup. Recovery errors are logged without notification text. Unknown windows or failed structural reads are left untouched.
+Disabling, deactivation, loss of the built-in screen, and normal app termination restore surviving hidden persistent windows to their original positions, using the built-in display’s normal origin when first encountering an already stranded window. Deactivation and normal termination complete restoration synchronously, with a 0.05-second timeout per AX operation. Forced termination cannot run cleanup. Recovery errors are logged without notification text. Unknown windows or failed structural reads are left untouched.
 
 The reusable spring model, surface geometry, path and mask view are in `Sources/PluginSupport/NotchMorphSurface.swift`. Only the host's header placement remains in `NotchMenuBarPanel.swift`. The plugin's `project.yml` adds the shared file to its core target; public PluginKit types are unchanged.
 

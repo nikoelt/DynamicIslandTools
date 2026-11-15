@@ -41,6 +41,18 @@ final class IslandNotificationStateTests: XCTestCase {
         XCTAssertNil(persistent.remaining)
     }
 
+    func testRestorePositionPreservesKnownOriginAndRecoversAnAlreadyHiddenWindow() {
+        let normal = CGPoint(x: -8000, y: 400)
+        let hidden = CGPoint(x: -108_000, y: -100_000)
+        let original = CGPoint(x: -7900, y: 500)
+        XCTAssertEqual(IslandMovePolicy.originalPosition(position: hidden, prior: nil, desktopMinX: -8000,
+                                                         normalPosition: normal), normal)
+        XCTAssertEqual(IslandMovePolicy.originalPosition(position: hidden, prior: original, desktopMinX: -8000,
+                                                         normalPosition: normal), original)
+        XCTAssertEqual(IslandMovePolicy.originalPosition(position: original, prior: nil, desktopMinX: -8000,
+                                                         normalPosition: normal), original)
+    }
+
     func testRecoveryRequiresOffscreenPositionAndSafeNotificationSnapshot() {
         let hidden = CGPoint(x: -108_000, y: -100_000)
         XCTAssertTrue(IslandMovePolicy.allowsRecovery(position: hidden, desktopMinX: -8000,
