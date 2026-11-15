@@ -64,7 +64,7 @@ final class IslandNotificationsController {
         guard active, enabled else {
             stop(); timer?.invalidate(); timer = nil; onStateChange?(); return
         }
-        scheduleTimer(interval: trusted && anchor != nil ? 0.1 : 1)
+        updateTimer()
         guard trusted, anchor != nil else { stop(); onStateChange?(); return }
         if observer.pid == nil, observer.start() {
             recoverStrandedWindows()
@@ -92,7 +92,9 @@ final class IslandNotificationsController {
         }
     }
 
-    private func scheduleTimer(interval: TimeInterval) {
+    private func updateTimer() {
+        guard active, enabled else { timer?.invalidate(); timer = nil; return }
+        let interval: TimeInterval = queue.current != nil || !queue.waiting.isEmpty ? 0.1 : 1
         guard timer?.timeInterval != interval else { return }
         timer?.invalidate()
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
@@ -130,6 +132,7 @@ final class IslandNotificationsController {
         }
         hidden.removeAll(); ignored.removeAll(); queue.removeAll()
         lifetime = nil; closing = false
+        updateTimer()
     }
 
     private func receive(_ window: AXUIElement) {
@@ -159,6 +162,7 @@ final class IslandNotificationsController {
     }
 
     private func presentNext() {
+        updateTimer()
         guard let anchor, !closing,
               let notification = queue.presentNext(blocked: hoverPanelVisible(over: anchor)) else { return }
         lifetime = IslandNotificationLifetime(style: notification.style, now: ProcessInfo.processInfo.systemUptime)
