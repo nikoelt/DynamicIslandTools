@@ -218,8 +218,12 @@ final class IslandNotificationsController {
             }
             let snapshot = await IslandAX.run { IslandAXWindowSnapshot(window: window.value) }
             // Check live hardware/permission immediately before submitting the mutation.
-            guard self.generation == generation, active, let anchor = Self.notchAnchor(), anchor == self.anchor,
-                  IslandMovePolicy.allowsMove(enabled: enabled, trusted: AXIsProcessTrusted(), hasNotch: true,
+            guard self.generation == generation, active else { return }
+            let currentTrust = AXIsProcessTrusted()
+            let nextAnchor = Self.notchAnchor()
+            if currentTrust != trusted || nextAnchor != anchor { refresh(); return }
+            guard nextAnchor != nil,
+                  IslandMovePolicy.allowsMove(enabled: enabled, trusted: currentTrust, hasNotch: true,
                                              notificationCount: snapshot.groups.count,
                                              hasUnexpectedContent: snapshot.unexpected, complete: snapshot.complete),
                   !snapshot.groups.contains(where: { group in ignored.contains { CFEqual($0.value, group.element) } }) else { return }
@@ -247,12 +251,29 @@ final class IslandNotificationsController {
             }
             presenter.updateCount(queue.waiting.count)
             presentNext()
+            pruneStaleElements()
         }
     }
 
-    private func presentNext() {
-        guard let anchor, !closing else { updateTimer(); return }
-        blocked = hoverPanelVisible(over: anchor)
+    private func pruneStaleElements() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastMaintenance >= 1 else { return }
+        lastMaintenance = now
+        let hidden = hidden
+        let ignored = ignored
+        let generation = generation
+        Task {
+            let invalid = await IslandAX.run { hidden.filter { IslandAX.isInvalid($0.element) } }
+            let invalidIgnored = await IslandAX.run { ignored.filter { IslandAX.isInvalid($0.value) } }
+            guard self.generation == generation else { return }
+            self.hidden.removeAll { item in invalid.contains { $0 === item } }
+            self.ignored.removeAll { item in invalidIgnored.contains { CFEqual($0.value, item.value) } }
+        }
+    }
+
+    private func presentNext(checkBlocking: Bool = true) {
+        guard let anchor, !closing, queue.current == nil else { updateTimer(); return }
+        if checkBlocking { blocked = hoverPanelVisible(over: anchor) }
         guard let notification = queue.presentNext(blocked: blocked) else { updateTimer(); return }
         lifetime = IslandNotificationLifetime(style: notification.style, now: ProcessInfo.processInfo.systemUptime)
         show(notification, anchor: anchor)
@@ -309,36 +330,14 @@ final class IslandNotificationsController {
 
     private func tick() {
         guard active else { return }
-        let currentTrust = AXIsProcessTrusted()
-        let nextAnchor = Self.notchAnchor()
-        if currentTrust != trusted || nextAnchor != anchor { refresh(); return }
         guard enabled, trusted, let anchor else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        if now - lastMaintenance >= 1 {
-            // Prune expired AX elements without discarding queued title/body snapshots.
-            let hidden = hidden
-            let ignored = ignored
-            let generation = generation
-            Task {
-                let invalid = await IslandAX.run {
-                    hidden.filter { IslandAX.isInvalid($0.element) }
-                }
-                let invalidIgnored = await IslandAX.run {
-                    ignored.filter { IslandAX.isInvalid($0.value) }
-                }
-                guard self.generation == generation else { return }
-                self.hidden.removeAll { item in invalid.contains { $0 === item } }
-                self.ignored.removeAll { item in invalidIgnored.contains { CFEqual($0.value, item.value) } }
-            }
-            lastMaintenance = now
-        }
         let wasBlocked = blocked
         blocked = hoverPanelVisible(over: anchor)
         if !closing, let notification = queue.current {
             if blocked { presenter.hide() }
             else if presenter.window == nil { show(notification, anchor: anchor) }
             if blocked != wasBlocked { updateLifetime() }
-        } else { presentNext() }
+        } else { presentNext(checkBlocking: false) }
     }
 
     private static var desktopMinX: CGFloat { NSScreen.screens.map(\.frame.minX).min() ?? 0 }

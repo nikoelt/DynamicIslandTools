@@ -113,8 +113,10 @@ final class IslandNotification: @unchecked Sendable {
     @MainActor func resolveIdentity() {
         // The probe exposes no app identity in its two static-text children. Use
         // only explicit AX metadata matching a real bundle/name; never guess from text.
+        guard identityHints.contains(where: { !$0.isEmpty }) else { return }
+        let runningApplications = NSWorkspace.shared.runningApplications
         for hint in identityHints where !hint.isEmpty {
-            let running = NSWorkspace.shared.runningApplications.first {
+            let running = runningApplications.first {
                 $0.bundleIdentifier != "com.apple.notificationcenterui" &&
                     ($0.bundleIdentifier == hint || $0.localizedName == hint)
             }
