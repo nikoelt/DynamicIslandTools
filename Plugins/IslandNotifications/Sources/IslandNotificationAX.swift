@@ -132,6 +132,7 @@ struct IslandAXWindowSnapshot {
     init(window: AXUIElement) {
         var budget = 300
         func walk(_ element: AXUIElement, depth: Int) {
+            guard complete, !unexpected else { return }
             guard budget > 0, depth < 20 else { complete = false; return }
             budget -= 1
             let role = IslandAX.string(element, kAXRoleAttribute)
@@ -141,9 +142,10 @@ struct IslandAXWindowSnapshot {
                 var text: [String] = []
                 var hints = [kAXDescriptionAttribute, kAXTitleAttribute, kAXIdentifierAttribute].map { IslandAX.string(element, $0) }
                 for child in children {
-                    if IslandAX.string(child, kAXRoleAttribute) == kAXStaticTextRole {
+                    let role = IslandAX.string(child, kAXRoleAttribute)
+                    if role == kAXStaticTextRole {
                         text.append(IslandAX.string(child, kAXValueAttribute))
-                    } else if IslandAX.string(child, kAXRoleAttribute) == kAXImageRole {
+                    } else if role == kAXImageRole {
                         hints += [kAXDescriptionAttribute, kAXTitleAttribute, kAXIdentifierAttribute].map { IslandAX.string(child, $0) }
                     }
                 }
@@ -157,7 +159,10 @@ struct IslandAXWindowSnapshot {
                 unexpected = true; return
             }
             guard let children = IslandAX.children(element) else { complete = false; return }
-            for child in children { walk(child, depth: depth + 1) }
+            for child in children {
+                walk(child, depth: depth + 1)
+                if unexpected || !complete { return }
+            }
         }
         guard IslandAX.string(window, kAXRoleAttribute) == kAXWindowRole,
               IslandAX.string(window, kAXSubroleAttribute) == "AXSystemDialog" else {
@@ -173,7 +178,8 @@ final class IslandNotificationObserver {
     private var observer: AXObserver?
     private var application: AXUIElement?
     private(set) var pid: pid_t?
-    private var retry: DispatchWorkItem?
+    private var pendingWindows: [AXUIElement] = []
+    private var flush: DispatchWorkItem?
 
     func start() -> Bool {
         guard observer == nil else { return true }
@@ -205,21 +211,23 @@ final class IslandNotificationObserver {
     }
 
     private func created(_ element: AXUIElement) {
-        // Prioritize the event's window so an open history window cannot delay hiding.
-        if let window = IslandAX.containingWindow(element) { onWindow?(window) }
-        else { for window in windows { onWindow?(window) } }
-        // Creation may precede populated children. Retry only in response to an event.
-        retry?.cancel()
+        guard let window = IslandAX.containingWindow(element) else { return }
+        if !pendingWindows.contains(where: { CFEqual($0, window) }) { pendingWindows.append(window) }
+        guard flush == nil else { return }
+        // Fixed from the first event: a busy event stream must not postpone hiding.
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.observer != nil else { return }
-            for window in self.windows { self.onWindow?(window) }
+            let windows = self.pendingWindows
+            self.pendingWindows.removeAll()
+            self.flush = nil
+            for window in windows { self.onWindow?(window) }
         }
-        retry = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(30), execute: work)
+        flush = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(2), execute: work)
     }
 
     func stop() {
-        retry?.cancel(); retry = nil
+        flush?.cancel(); flush = nil; pendingWindows.removeAll()
         if let observer {
             if let application { AXObserverRemoveNotification(observer, application, kAXCreatedNotification as CFString) }
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
