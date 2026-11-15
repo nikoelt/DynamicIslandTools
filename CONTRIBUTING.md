@@ -68,6 +68,8 @@ Stable plugin publication reuses one aggregate `Release` build for package signi
 
 Ordinary plugins do not need root `project.yml` edits. Put necessary build overrides in the plugin's own `project.yml`; app extensions such as Finder Sync must be embedded by the host.
 
+This fork includes the opt-in [Dynamic Island Notifications plugin](docs/plugins/island-notifications.md). It owns its notification window and compiles the shared notch morph surface without changing PluginKit ABI.
+
 Voice state queries require host 2.2.0 or later. Declare only the state the query reads, preserve unavailable observations, and use native approval for private content; see [Voice Assistant](docs/plugins/voice-control.md).
 
 General Voice Assistant tasks and managed commands retain the host executor and the user's chosen control mode. New primitives must preserve scoped app identities, cancellation, bounded work and observed-result reporting; see [computer tasks](docs/plugins/voice-computer-tasks.md). The optional in-panel confirmation companion requires host 2.2.4 or later and retains the same host admission checks.
