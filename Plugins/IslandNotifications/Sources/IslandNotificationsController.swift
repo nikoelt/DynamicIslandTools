@@ -145,9 +145,7 @@ final class IslandNotificationsController {
               !snapshot.groups.contains(where: { group in ignored.contains { CFEqual($0, group.element) } }) else { return }
         let fresh = snapshot.groups.filter { group in !hidden.contains { CFEqual($0.element, group.element) } }
         guard !fresh.isEmpty, let position = IslandAX.position(window) else { return }
-        var settable = DarwinBoolean(false)
-        guard AXUIElementIsAttributeSettable(window, kAXPositionAttribute as CFString, &settable) == .success,
-              settable.boolValue else { return }
+        guard IslandAX.isPositionSettable(window) else { return }
         let original = hidden.first(where: { CFEqual($0.window, window) })?.originalPosition ?? position
         guard IslandAX.move(window, to: Self.offscreenPosition) else { return }
         for group in fresh {

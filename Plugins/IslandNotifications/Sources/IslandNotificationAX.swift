@@ -4,7 +4,13 @@ import OSLog
 
 @MainActor
 enum IslandAX {
+    static func setMessagingTimeout(_ element: AXUIElement) {
+        // Elements returned by AX reads and callbacks do not inherit the app timeout.
+        AXUIElementSetMessagingTimeout(element, 0.05)
+    }
+
     static func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+        setMessagingTimeout(element)
         var result: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &result) == .success else { return nil }
         return result
@@ -15,6 +21,7 @@ enum IslandAX {
     }
 
     static func children(_ element: AXUIElement) -> [AXUIElement]? {
+        setMessagingTimeout(element)
         var result: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &result)
         if error == .noValue || error == .attributeUnsupported { return [] }
@@ -29,6 +36,7 @@ enum IslandAX {
     }
 
     static func isInvalid(_ element: AXUIElement) -> Bool {
+        setMessagingTimeout(element)
         var result: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &result) == .invalidUIElement
     }
@@ -43,17 +51,25 @@ enum IslandAX {
     }
 
     static func move(_ window: AXUIElement, to point: CGPoint) -> Bool {
+        setMessagingTimeout(window)
         var point = point
         guard let value = AXValueCreate(.cgPoint, &point) else { return false }
         return AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value) == .success
     }
 
     static func perform(_ name: String, on element: AXUIElement) -> Bool {
+        setMessagingTimeout(element)
         var raw: CFArray?
         guard AXUIElementCopyActionNames(element, &raw) == .success,
               let actions = raw as? [String],
               let action = actions.first(where: { $0 == name || $0.hasPrefix("Name:\(name)\n") }) else { return false }
         return AXUIElementPerformAction(element, action as CFString) == .success
+    }
+
+    static func isPositionSettable(_ window: AXUIElement) -> Bool {
+        setMessagingTimeout(window)
+        var settable = DarwinBoolean(false)
+        return AXUIElementIsAttributeSettable(window, kAXPositionAttribute as CFString, &settable) == .success && settable.boolValue
     }
 }
 
@@ -165,7 +181,7 @@ final class IslandNotificationObserver {
             $0.bundleURL?.path == "/System/Library/CoreServices/NotificationCenter.app"
         }) else { return false }
         let application = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(application, 0.05)
+        IslandAX.setMessagingTimeout(application)
         var observer: AXObserver?
         let status = AXObserverCreate(app.processIdentifier, { _, element, _, context in
             guard let context else { return }
