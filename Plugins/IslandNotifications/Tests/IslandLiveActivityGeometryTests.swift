@@ -9,6 +9,12 @@ final class IslandLiveActivityGeometryTests: XCTestCase {
     func testPlacementConvertsAXAndAttachesBehindAnActualCapsule() {
         XCTAssertEqual(resolve([]), .camera)
         XCTAssertEqual(resolve([activityAX]), .split(CGRect(x: 799, y: 1080, width: 134, height: 34)))
+        // Reported MenuBarAgent geometry: only the 134x34 child is an activity;
+        // the 1736x1133 AXUnknown window is a structural wrapper.
+        let probeScreen = CGRect(x: 0, y: 0, width: 1736, height: 1133)
+        XCTAssertEqual(IslandLiveActivityPlacement.resolve(axFrames: [activityAX], complete: true,
+            desktopTop: 1133, screen: probeScreen, anchor: anchor.offsetBy(dx: 0, dy: 13)),
+            .split(CGRect(x: 799, y: 1093, width: 134, height: 34)))
         let second = CGRect(x: 940, y: 6, width: 40, height: 34)
         XCTAssertEqual(resolve([activityAX, second]), resolve([activityAX]))
         let lower = CGRect(x: 940, y: 6, width: 70, height: 40)

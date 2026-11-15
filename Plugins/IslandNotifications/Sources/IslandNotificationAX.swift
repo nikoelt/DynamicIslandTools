@@ -18,13 +18,13 @@ enum IslandAX {
     static func run<T: Sendable>(_ operation: @IslandAXExecutor @Sendable () -> T) -> T { operation() }
 
     @discardableResult
-    nonisolated static func setMessagingTimeout(_ element: AXUIElement) -> Bool {
+    nonisolated static func setMessagingTimeout(_ element: AXUIElement, timeout: Float = 0.05) -> Bool {
         // Elements returned by AX reads and callbacks do not inherit the app timeout.
-        return AXUIElementSetMessagingTimeout(element, 0.05) == .success
+        return AXUIElementSetMessagingTimeout(element, timeout) == .success
     }
 
-    nonisolated static func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
-        guard setMessagingTimeout(element) else { return nil }
+    nonisolated static func value(_ element: AXUIElement, _ attribute: String, timeout: Float = 0.05) -> CFTypeRef? {
+        guard setMessagingTimeout(element, timeout: timeout) else { return nil }
         var result: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &result) == .success else { return nil }
         return result
@@ -34,8 +34,8 @@ enum IslandAX {
         value(element, attribute) as? String ?? ""
     }
 
-    static func children(_ element: AXUIElement) -> [AXUIElement]? {
-        guard setMessagingTimeout(element) else { return nil }
+    static func children(_ element: AXUIElement, timeout: Float = 0.05) -> [AXUIElement]? {
+        guard setMessagingTimeout(element, timeout: timeout) else { return nil }
         var result: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &result)
         if error == .noValue || error == .attributeUnsupported { return [] }
@@ -55,8 +55,8 @@ enum IslandAX {
         return AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &result) == .invalidUIElement
     }
 
-    nonisolated static func position(_ element: AXUIElement) -> CGPoint? {
-        guard let raw = value(element, kAXPositionAttribute), CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
+    nonisolated static func position(_ element: AXUIElement, timeout: Float = 0.05) -> CGPoint? {
+        guard let raw = value(element, kAXPositionAttribute, timeout: timeout), CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
         let value = unsafeDowncast(raw, to: AXValue.self)
         var point = CGPoint.zero
         guard AXValueGetType(value) == .cgPoint, AXValueGetValue(value, .cgPoint, &point),

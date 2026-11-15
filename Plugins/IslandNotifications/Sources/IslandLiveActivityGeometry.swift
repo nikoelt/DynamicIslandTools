@@ -8,23 +8,30 @@ enum IslandLiveActivityPlacement: Equatable {
 
     static func resolve(axFrames: [CGRect?], complete: Bool, desktopTop: CGFloat,
                         screen: CGRect, anchor: CGRect) -> Self {
-        guard complete, desktopTop.isFinite else { return .native }
+        evaluate(axFrames: axFrames, complete: complete, desktopTop: desktopTop, screen: screen, anchor: anchor).placement
+    }
+
+    static func evaluate(axFrames: [CGRect?], complete: Bool, desktopTop: CGFloat,
+                         screen: CGRect, anchor: CGRect) -> (placement: Self, reason: String) {
+        guard complete else { return (.native, "incomplete-ax-tree") }
+        guard desktopTop.isFinite else { return (.native, "invalid-primary-screen-height") }
         var activities: [CGRect] = []
         for raw in axFrames {
             guard let raw, raw.origin.x.isFinite, raw.origin.y.isFinite,
-                  raw.width.isFinite, raw.height.isFinite, raw.width > 0, raw.height > 0 else { return .native }
+                  raw.width.isFinite, raw.height.isFinite, raw.width > 0, raw.height > 0 else { return (.native, "unreadable-or-invalid-activity-frame") }
             let frame = CGRect(x: raw.minX, y: desktopTop - raw.maxY, width: raw.width, height: raw.height)
             guard frame.intersects(screen) else { continue }
             // Only the island at the camera can be an attachment. Expanded activities
             // and unexpected positions must not strand a native banner off screen.
-            guard screen.contains(frame), frame.height <= 60, frame.width <= screen.width * 0.8,
+            guard frame.height <= 60, frame.width <= screen.width * 0.8 else { return (.native, "expanded-activity") }
+            guard screen.contains(frame),
                   frame.minY >= anchor.minY - 60, frame.maxY <= screen.maxY,
-                  abs(frame.midX - anchor.midX) <= screen.width * 0.25 else { return .native }
+                  abs(frame.midX - anchor.midX) <= screen.width * 0.25 else { return (.native, "activity-outside-camera-region") }
             activities.append(frame)
         }
-        guard let first = activities.first else { return .camera }
+        guard let first = activities.first else { return (.camera, "no-visible-activity-on-screen") }
         let union = activities.dropFirst().reduce(first) { $0.union($1) }
-        guard union.height <= 60, union.width <= screen.width * 0.8 else { return .native }
+        guard union.height <= 60, union.width <= screen.width * 0.8 else { return (.native, "expanded-activity-envelope") }
         // Use an actual capsule, never an envelope across separate activities:
         // an envelope would paint visible black into the system's gaps at rest.
         // The lowest capsule keeps the destination below every visible activity.
@@ -32,7 +39,7 @@ enum IslandLiveActivityPlacement: Equatable {
             if $0.minY != $1.minY { return $0.minY < $1.minY }
             return abs($0.midX - anchor.midX) < abs($1.midX - anchor.midX)
         } ?? first
-        return .split(attachment)
+        return (.split(attachment), "compact-live-activity")
     }
 }
 

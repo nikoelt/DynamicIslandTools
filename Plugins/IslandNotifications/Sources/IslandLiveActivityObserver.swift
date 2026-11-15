@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import OSLog
 
 private final class IslandActivitySession: @unchecked Sendable {
     let pid: pid_t
@@ -20,15 +21,25 @@ final class IslandLiveActivityObserver {
     private var generation = 0
     private var reading: Task<IslandLiveActivityPlacement, Never>?
     private var change: DispatchWorkItem?
+    nonisolated private static let logger = Logger(subsystem: "MacTools.IslandNotifications", category: "liveactivity")
+    nonisolated private static let messagingTimeout: Float = 0.2
 
-    static func isMenuBarAgent(_ app: NSRunningApplication) -> Bool {
-        app.bundleURL?.lastPathComponent == "MenuBarAgent.app" || app.executableURL?.lastPathComponent == "MenuBarAgent"
+    nonisolated static func isMenuBarAgent(_ app: NSRunningApplication) -> Bool {
+        app.executableURL?.lastPathComponent == "MenuBarAgent" || app.localizedName == "MenuBarAgent" ||
+            app.bundleURL?.lastPathComponent == "MenuBarAgent.app"
     }
 
     func refresh(anchor: CGRect) async -> IslandLiveActivityPlacement {
+        guard let app = NSWorkspace.shared.runningApplications.first(where: Self.isMenuBarAgent) else {
+            Self.logger.notice("appFound=false decision=native reason=menubaragent-not-found")
+            return .native
+        }
+        Self.logger.notice("appFound=true pid=\(app.processIdentifier, privacy: .public)")
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor) }),
-              let desktopTop = NSScreen.screens.first?.frame.maxY,
-              let app = NSWorkspace.shared.runningApplications.first(where: Self.isMenuBarAgent) else { return .native }
+              let desktopTop = NSScreen.screens.first?.frame.maxY else {
+            Self.logger.notice("decision=native reason=anchor-screen-not-found")
+            return .native
+        }
         let screenFrame = screen.frame
         let pid = app.processIdentifier
         if let reading { return await reading.value }
@@ -50,7 +61,7 @@ final class IslandLiveActivityObserver {
             if let existing { active = existing }
             else {
                 let application = AXUIElementCreateApplication(pid)
-                _ = IslandAX.setMessagingTimeout(application)
+                _ = IslandAX.setMessagingTimeout(application, timeout: Self.messagingTimeout)
                 var observer: AXObserver?
                 _ = AXObserverCreate(pid, islandActivityCallback, &observer)
                 active = IslandActivitySession(pid: pid, application: application, observer: observer)
@@ -67,43 +78,68 @@ final class IslandLiveActivityObserver {
             var frames: [CGRect?] = []
             var complete = true
             var budget = 250
+            // Every helper otherwise resets the element timeout to 0.05 seconds.
+            // Scope the probe's 0.2-second allowance to MenuBarAgent on the AX executor.
+            @IslandAXExecutor func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+                IslandAX.value(element, attribute, timeout: Self.messagingTimeout)
+            }
             @IslandAXExecutor func walk(_ element: AXUIElement, depth: Int) {
                 guard complete else { return }
-                guard budget > 0, depth < 16 else { complete = false; return }
+                guard budget > 0, depth < 16 else {
+                    Self.logger.notice("scanIncomplete reason=traversal-limit depth=\(depth, privacy: .public)")
+                    complete = false; return
+                }
                 budget -= 1
-                guard let subrole = IslandAX.value(element, kAXSubroleAttribute) as? String else {
-                    // Subroles are optional on structural nodes.
-                    if IslandAX.value(element, kAXRoleAttribute) == nil { complete = false; return }
-                    visitChildren(element, depth: depth)
-                    return
+                guard let role = value(element, kAXRoleAttribute) as? String else {
+                    Self.logger.notice("scanIncomplete reason=role-unreadable depth=\(depth, privacy: .public)")
+                    complete = false; return
+                }
+                // AXUnknown windows and missing structural subroles are valid wrappers.
+                let subrole = value(element, kAXSubroleAttribute) as? String ?? ""
+                if depth <= 1 || subrole == "AXLiveActivity" {
+                    Self.logger.notice("item depth=\(depth, privacy: .public) role=\(role, privacy: .public) subrole=\(subrole, privacy: .public)")
                 }
                 if subrole == "AXLiveActivity" {
-                    if (IslandAX.value(element, "AXHidden") as? Bool) == true { return }
+                    if (value(element, "AXHidden") as? Bool) == true {
+                        Self.logger.notice("activity hidden=true")
+                        return
+                    }
                     active.observed.append(element)
-                    guard let point = IslandAX.position(element),
-                          let raw = IslandAX.value(element, kAXSizeAttribute), CFGetTypeID(raw) == AXValueGetTypeID() else {
+                    guard let point = IslandAX.position(element, timeout: Self.messagingTimeout),
+                          let raw = value(element, kAXSizeAttribute), CFGetTypeID(raw) == AXValueGetTypeID() else {
+                        Self.logger.notice("activity frame=unreadable")
                         frames.append(nil); return
                     }
                     let value = unsafeDowncast(raw, to: AXValue.self)
                     var size = CGSize.zero
                     guard AXValueGetType(value) == .cgSize, AXValueGetValue(value, .cgSize, &size) else {
+                        Self.logger.notice("activity frame=invalid-size")
                         frames.append(nil); return
                     }
                     frames.append(CGRect(origin: point, size: size))
+                    Self.logger.notice("activity AXFrame x=\(point.x, privacy: .public) y=\(point.y, privacy: .public) width=\(size.width, privacy: .public) height=\(size.height, privacy: .public)")
                     return
                 }
                 visitChildren(element, depth: depth)
             }
             @IslandAXExecutor func visitChildren(_ element: AXUIElement, depth: Int) {
-                guard let children = IslandAX.children(element) else { complete = false; return }
+                guard let children = IslandAX.children(element, timeout: Self.messagingTimeout) else {
+                    Self.logger.notice("scanIncomplete reason=children-unreadable depth=\(depth, privacy: .public)")
+                    complete = false; return
+                }
                 for child in children { walk(child, depth: depth + 1) }
             }
-            if let windows = IslandAX.value(active.application, kAXWindowsAttribute) as? [AXUIElement] {
+            if let windows = value(active.application, kAXWindowsAttribute) as? [AXUIElement] {
+                Self.logger.notice("windows=\(windows.count, privacy: .public) timeout=0.2")
                 for window in windows {
                     active.observed.append(window)
                     walk(window, depth: 0)
                 }
-            } else { complete = false }
+            } else {
+                Self.logger.notice("scanIncomplete reason=windows-unreadable timeout=0.2")
+                complete = false
+            }
+            Self.logger.notice("activities=\(frames.count, privacy: .public) nodes=\(250 - budget, privacy: .public) complete=\(complete, privacy: .public)")
             if let observer = active.observer {
                 for element in active.observed {
                     for name in Self.notifications {
@@ -118,6 +154,7 @@ final class IslandLiveActivityObserver {
         // invalidates this result and prevents an unloaded observer reattaching.
         guard generation == currentGeneration else {
             await Self.remove(result.0)
+            Self.logger.notice("decision=native reason=observer-stopped-during-read")
             return .native
         }
         if session == nil {
@@ -126,7 +163,17 @@ final class IslandLiveActivityObserver {
                 CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
             }
         }
-        return .resolve(axFrames: result.1, complete: result.2, desktopTop: desktopTop, screen: screen, anchor: anchor)
+        let decision = IslandLiveActivityPlacement.evaluate(axFrames: result.1, complete: result.2,
+            desktopTop: desktopTop, screen: screen, anchor: anchor)
+        switch decision.placement {
+        case .split(let frame):
+            Self.logger.notice("decision=split reason=\(decision.reason, privacy: .public) AppKitFrame x=\(frame.minX, privacy: .public) y=\(frame.minY, privacy: .public) width=\(frame.width, privacy: .public) height=\(frame.height, privacy: .public) primaryTop=\(desktopTop, privacy: .public)")
+        case .camera:
+            Self.logger.notice("decision=camera reason=\(decision.reason, privacy: .public)")
+        case .native:
+            Self.logger.notice("decision=native reason=\(decision.reason, privacy: .public)")
+        }
+        return decision.placement
     }
 
     nonisolated private static let notifications = [kAXCreatedNotification, kAXUIElementDestroyedNotification,
