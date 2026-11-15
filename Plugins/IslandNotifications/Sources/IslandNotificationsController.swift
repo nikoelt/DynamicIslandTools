@@ -13,6 +13,10 @@ final class IslandNotificationsController {
     private var active = false
     private let storage: any PluginStorage
     private let observer = IslandNotificationObserver()
+    private let activities = IslandLiveActivityObserver()
+    private var placement = IslandLiveActivityPlacement.camera
+    private var preparing = false
+    private var fallingBack = false
     private let presenter: IslandNotificationPresenter
     private let logger = Logger(subsystem: "MacTools.IslandNotifications", category: "lifecycle")
     private var queue = IslandNotificationQueue<IslandNotification>()
@@ -37,6 +41,7 @@ final class IslandNotificationsController {
         self.storage = storage
         enabled = storage.bool(forKey: "enabled")
         presenter = IslandNotificationPresenter(localization: localization)
+        activities.onChange = { [weak self] in self?.activityChanged() }
         observer.onWindow = { [weak self] in self?.receive($0) }
         observer.onRemoved = { [weak self] element in
             self?.hidden.removeAll { CFEqual($0.element, element.value) }
@@ -64,8 +69,8 @@ final class IslandNotificationsController {
             forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  app.bundleURL?.path == "/System/Library/CoreServices/NotificationCenter.app" else { return }
-            MainActor.assumeIsolated { self?.refresh() }
+                  app.bundleURL?.path == "/System/Library/CoreServices/NotificationCenter.app" || IslandLiveActivityObserver.isMenuBarAgent(app) else { return }
+            MainActor.assumeIsolated { self?.refresh(); self?.activityChanged() }
         }
         refresh()
     }
@@ -177,6 +182,8 @@ final class IslandNotificationsController {
     private func stop() {
         generation += 1; ready = false; receiving.removeAll(); pending.removeAll()
         observer.stop()
+        activities.stop()
+        preparing = false; fallingBack = false; placement = .camera
         presenter.hide()
         IslandAX.restorePersistentWindows(hidden, desktopMinX: Self.desktopMinX)
         self.hidden.removeAll(); ignored.removeAll(); queue.removeAll()
@@ -186,7 +193,7 @@ final class IslandNotificationsController {
     }
 
     private func receive(_ window: IslandAXElement) {
-        guard active, ready else { return }
+        guard active, ready, !fallingBack else { return }
         if receiving.contains(where: { CFEqual($0.value, window.value) }) {
             if !pending.contains(where: { CFEqual($0.value, window.value) }) { pending.append(window) }
             return
@@ -224,6 +231,18 @@ final class IslandNotificationsController {
                   !snapshot.groups.contains(where: { group in ignored.contains { CFEqual($0.value, group.element) } }) else { return }
             let fresh = snapshot.groups.filter { group in !hidden.contains { CFEqual($0.element, group.element) } }
             guard !fresh.isEmpty else { return }
+            // Read before any mutation: a failed or expanded system activity keeps
+            // the native banner visible. Never rely on an idle geometry cache.
+            let nextPlacement = await activities.refresh(anchor: nextAnchor)
+            guard self.generation == generation, !fallingBack else { return }
+            guard nextPlacement != .native else {
+                await fallBackToNative(additionalWindow: window, position: normalPosition)
+                return
+            }
+            if placement != nextPlacement {
+                placement = nextPlacement
+                if let current = queue.current, !closing, !blocked { show(current, anchor: nextAnchor) }
+            }
             let prior = hidden.first(where: { CFEqual($0.window, window.value) })?.originalPosition
             let offscreen = Self.offscreenPosition
             let desktopMinX = Self.desktopMinX
@@ -234,8 +253,8 @@ final class IslandNotificationsController {
                                                          desktopMinX: desktopMinX, normalPosition: normalPosition)
             }
             guard let original else { return }
-            guard self.generation == generation else {
-                // Disable/display changes can race an in-flight move. Roll it back.
+            guard self.generation == generation, !fallingBack else {
+                // Disable/display changes or native fallback can race an in-flight move. Roll it back.
                 _ = await IslandAX.move(window.value, to: original)
                 return
             }
@@ -266,20 +285,80 @@ final class IslandNotificationsController {
     }
 
     private func presentNext(checkBlocking: Bool = true) {
-        guard let anchor, !closing, queue.current == nil else { updateTimer(); return }
+        guard let anchor, !closing, !preparing, !fallingBack, queue.current == nil else { updateTimer(); return }
         if checkBlocking { blocked = hoverPanelVisible(over: anchor) }
-        guard let notification = queue.presentNext(blocked: blocked) else { updateTimer(); return }
-        lifetime = IslandNotificationLifetime(style: notification.style, now: ProcessInfo.processInfo.systemUptime)
-        show(notification, anchor: anchor)
-        presenter.announce(notification)
-        updateLifetime()
-        updateTimer()
+        guard !blocked, !queue.waiting.isEmpty else { updateTimer(); return }
+        preparing = true
+        let generation = generation
+        Task {
+            let nextPlacement = await activities.refresh(anchor: anchor)
+            guard self.generation == generation, !fallingBack else { return }
+            preparing = false
+            guard nextPlacement != .native else { await fallBackToNative(); return }
+            placement = nextPlacement
+            blocked = hoverPanelVisible(over: anchor)
+            guard let notification = queue.presentNext(blocked: blocked) else { updateTimer(); return }
+            lifetime = IslandNotificationLifetime(style: notification.style, now: ProcessInfo.processInfo.systemUptime)
+            show(notification, anchor: anchor)
+            presenter.announce(notification)
+            updateLifetime()
+            updateTimer()
+        }
     }
 
     private func show(_ notification: IslandNotification, anchor: CGRect) {
-        presenter.present(notification, anchor: anchor, waiting: queue.waiting.count,
+        let activity: CGRect?
+        if case .split(let frame) = placement { activity = frame } else { activity = nil }
+        presenter.present(notification, anchor: anchor, activity: activity, waiting: queue.waiting.count,
                           onOpen: { [weak self] in self?.openCurrent() },
                           onClose: { [weak self] in self?.finishCurrent(dismissNative: true) })
+    }
+
+    private func activityChanged() {
+        // No AX traversal or polling while idle. The next banner always refreshes.
+        guard active, !fallingBack, !closing, let anchor, queue.current != nil else { return }
+        let generation = generation
+        Task {
+            let next = await activities.refresh(anchor: anchor)
+            guard self.generation == generation, !fallingBack, !closing else { return }
+            guard next != .native else { await fallBackToNative(); return }
+            guard next != placement || presenter.window == nil else { return }
+            placement = next
+            if let current = queue.current, !blocked { show(current, anchor: anchor) }
+        }
+    }
+
+    private func fallBackToNative(additionalWindow: IslandAXElement? = nil, position: CGPoint? = nil) async {
+        guard !fallingBack else { return }
+        fallingBack = true
+        presenter.hide()
+        lifetimeTimer?.invalidate(); lifetimeTimer = nil
+        let notifications = hidden
+        let generation = generation
+        let logger = logger
+        let desktopMinX = Self.desktopMinX
+        await IslandAX.run {
+            var restored: [AXUIElement] = []
+            for item in notifications where !restored.contains(where: { CFEqual($0, item.window) }) {
+                if !IslandAX.isInvalid(item.window), !IslandAX.move(item.window, to: item.originalPosition) {
+                    logger.error("Could not restore a notification after a Live Activity changed")
+                }
+                restored.append(item.window)
+            }
+            // A reused NotificationCenter window may still be off screen even
+            // after its previous temporary banner has expired and been pruned.
+            if let additionalWindow, let position,
+               !restored.contains(where: { CFEqual($0, additionalWindow.value) }),
+               let current = IslandAX.position(additionalWindow.value), current.x < desktopMinX - 5000,
+               !IslandAX.move(additionalWindow.value, to: position) {
+                logger.error("Could not restore a reused native notification window")
+            }
+        }
+        guard self.generation == generation else { return }
+        // Reattach using normal recovery, which marks the existing native banners
+        // as ignored. They must not be captured again by a delayed AX callback.
+        stop()
+        refresh()
     }
 
     private func openCurrent() {
@@ -328,9 +407,9 @@ final class IslandNotificationsController {
         guard enabled, trusted, let anchor else { return }
         let wasBlocked = blocked
         blocked = hoverPanelVisible(over: anchor)
-        if !closing, let notification = queue.current {
+        if !closing, queue.current != nil {
             if blocked { presenter.hide() }
-            else if presenter.window == nil { show(notification, anchor: anchor) }
+            else if presenter.window == nil { activityChanged() }
             if blocked != wasBlocked { updateLifetime() }
         } else { presentNext(checkBlocking: false) }
     }

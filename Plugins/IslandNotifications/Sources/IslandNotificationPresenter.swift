@@ -11,6 +11,10 @@ final class IslandNotificationPresenter {
 
     private(set) var window: NSPanel?
     private var surface: NotchMorphView?
+    private var splitSurface: IslandSplitMorphView?
+    private var splitGeometry: IslandSplitGeometry?
+    private var reduceMotion = false
+    private var animationRevision = 0
     private var card: IslandNotificationCard?
     private var model = NotchMorphModel()
     private var metrics: NotchMorphMetrics?
@@ -27,7 +31,7 @@ final class IslandNotificationPresenter {
         target.onFrame = { [weak self] in self?.step($0) }
     }
 
-    func present(_ notification: IslandNotification, anchor: CGRect, waiting: Int,
+    func present(_ notification: IslandNotification, anchor: CGRect, activity: CGRect? = nil, waiting: Int,
                  onOpen: @escaping () -> Void, onClose: @escaping () -> Void) {
         hide()
         // iOS-style pill: "now" beside the camera, the title line just below it.
@@ -39,28 +43,37 @@ final class IslandNotificationPresenter {
         var metrics = NotchMorphMetrics(anchor: anchor, contentSize: size, contentTopInset: 0)
         metrics.staysPill = true
         self.metrics = metrics
+        reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        splitGeometry = activity.map { IslandSplitGeometry(activity: $0, expandedSize: metrics.expandedSize) }
         let card = IslandNotificationCard(notification: notification, localization: localization,
                                           islandCenter: islandCenter, islandBottom: islandBottom,
                                           onOpen: onOpen, onClose: onClose, onHoverChange: { [weak self] in self?.onHoverChange?() })
         card.updateCount(waiting)
         self.card = card
-        let surface = NotchMorphView(content: card)
-        self.surface = surface
-        let panel = Panel(contentRect: metrics.windowFrame, styleMask: [.borderless, .nonactivatingPanel],
+        let root: NSView
+        if splitGeometry != nil {
+            let split = IslandSplitMorphView(content: card)
+            splitSurface = split
+            root = split
+        } else {
+            let surface = NotchMorphView(content: card)
+            self.surface = surface
+            root = surface
+        }
+        let panel = Panel(contentRect: splitGeometry?.windowFrame ?? metrics.windowFrame, styleMask: [.borderless, .nonactivatingPanel],
                           backing: .buffered, defer: false)
         panel.isFloatingPanel = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        // macOS 27 draws its own island (Now Playing, live activities) in a MenuBarAgent overlay one
-        // level above .statusBar. Sit just above it so a notification covers the island cleanly and
-        // reveals it again when it folds away; menus (.popUpMenu) and system panels stay above.
+        // The system island composites above app windows at every tested level.
+        // Split geometry starts behind it and emerges below its bottom edge.
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
-        panel.contentView = surface
+        panel.contentView = root
         panel.appearance = NSAppearance(named: .darkAqua)
         self.window = panel
         model = NotchMorphModel()
@@ -91,17 +104,34 @@ final class IslandNotificationPresenter {
         link?.invalidate(); link = nil; timestamp = nil
         window?.orderOut(nil)
         surface?.releaseContent()
+        splitSurface?.releaseContent()
+        splitSurface = nil; splitGeometry = nil
         window = nil; surface = nil; card = nil; completion = nil
     }
 
     isolated deinit { hide() }
 
     private func expand(_ expanded: Bool) {
+        animationRevision += 1
+        let revision = animationRevision
+        reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         model.target = expanded ? 1 : 0
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if reduceMotion, splitGeometry != nil, let panel = window {
+            model.snapToTarget(); render()
+            panel.alphaValue = expanded ? 0 : 1
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.16
+                panel.animator().alphaValue = expanded ? 1 : 0
+            } completionHandler: { [weak self, weak panel] in
+                Task { @MainActor in
+                    guard let self, let panel, self.window === panel, self.animationRevision == revision else { return }
+                    self.finish()
+                }
+            }
+        } else if reduceMotion {
             model.snapToTarget(); render(); finish()
-        } else if link == nil, let surface {
-            let link = surface.displayLink(target: target, selector: #selector(NotchDisplayLinkTarget.step(_:)))
+        } else if link == nil, let root = window?.contentView {
+            let link = root.displayLink(target: target, selector: #selector(NotchDisplayLinkTarget.step(_:)))
             link.add(to: .main, forMode: .common)
             self.link = link
         }
@@ -116,7 +146,10 @@ final class IslandNotificationPresenter {
     }
 
     private func render() {
-        if let metrics { surface?.apply(model: model, metrics: metrics) }
+        guard let metrics else { return }
+        if let splitGeometry {
+            splitSurface?.apply(model: model, geometry: splitGeometry, contentSize: metrics.contentSize, reduceMotion: reduceMotion)
+        } else { surface?.apply(model: model, metrics: metrics) }
     }
 
     private func finish() {
