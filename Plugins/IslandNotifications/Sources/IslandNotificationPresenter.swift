@@ -5,7 +5,7 @@ import MacToolsPluginKit
 @MainActor
 final class IslandNotificationPresenter {
     private final class Panel: NSPanel {
-        override var canBecomeKey: Bool { true }
+        override var canBecomeKey: Bool { false }
         override var canBecomeMain: Bool { false }
     }
 
@@ -52,8 +52,6 @@ final class IslandNotificationPresenter {
         panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
         panel.contentView = surface
-        panel.initialFirstResponder = card
-        panel.makeFirstResponder(card)
         panel.appearance = NSAppearance(named: .darkAqua)
         self.window = panel
         model = NotchMorphModel()
@@ -211,6 +209,7 @@ private final class IslandNotificationCard: NSView {
         addTrackingArea(area); tracking = area
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { isHovered = true; close.alphaValue = 1; onHoverChange() }
     override func mouseExited(with event: NSEvent) { isHovered = false; close.alphaValue = 0; onHoverChange() }
     override func mouseUp(with event: NSEvent) { onOpen() }
