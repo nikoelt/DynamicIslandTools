@@ -181,8 +181,9 @@ final class IslandNotificationsController {
             let configuration = NSWorkspace.OpenConfiguration()
             NSWorkspace.shared.openApplication(at: url, configuration: configuration)
         }
-        // Show may be asynchronous; retain persistent records for teardown restoration.
-        finishCurrent(dismissNative: false)
+        // A successful Show may be asynchronous. If it fails, use the card-close
+        // path so an app fallback cannot leave a persistent alert hidden.
+        finishCurrent(dismissNative: !opened)
     }
 
     private func finishCurrent(dismissNative: Bool) {
