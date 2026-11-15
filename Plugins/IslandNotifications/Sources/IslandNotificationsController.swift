@@ -67,10 +67,29 @@ final class IslandNotificationsController {
         scheduleTimer(interval: trusted && anchor != nil ? 0.1 : 1)
         guard trusted, anchor != nil else { stop(); onStateChange?(); return }
         if observer.pid == nil, observer.start() {
+            recoverStrandedWindows()
             // Leave pre-existing native notifications alone when enabling/restarting.
             ignored = observer.windows.flatMap { IslandAXWindowSnapshot(window: $0).groups.map(\.element) }
         }
         onStateChange?()
+    }
+
+    private func recoverStrandedWindows() {
+        // AX uses top-left display coordinates, unlike AppKit's bottom-left frames.
+        guard let anchor, let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor) }),
+              let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return }
+        let normalPosition = CGDisplayBounds(id.uint32Value).origin
+        for window in observer.windows {
+            let snapshot = IslandAXWindowSnapshot(window: window)
+            guard IslandMovePolicy.allowsRecovery(position: IslandAX.position(window), desktopMinX: Self.desktopMinX,
+                                                  notificationCount: snapshot.groups.count,
+                                                  hasUnexpectedContent: snapshot.unexpected, complete: snapshot.complete) else { continue }
+            if IslandAX.move(window, to: normalPosition) {
+                logger.info("Recovered a stranded notification window")
+            } else {
+                logger.error("Could not recover a stranded notification window")
+            }
+        }
     }
 
     private func scheduleTimer(interval: TimeInterval) {

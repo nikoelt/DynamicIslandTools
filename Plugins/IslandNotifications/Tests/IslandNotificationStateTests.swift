@@ -39,4 +39,19 @@ final class IslandNotificationStateTests: XCTestCase {
         XCTAssertFalse(persistent.advance(to: 1000, paused: false))
         XCTAssertNil(persistent.remaining)
     }
+
+    func testRecoveryRequiresOffscreenPositionAndSafeNotificationSnapshot() {
+        let hidden = CGPoint(x: -108_000, y: -100_000)
+        XCTAssertTrue(IslandMovePolicy.allowsRecovery(position: hidden, desktopMinX: -8000,
+                                                     notificationCount: 1, hasUnexpectedContent: false, complete: true))
+        for position in [nil, CGPoint(x: -13_000, y: 0), .zero, CGPoint(x: -.infinity, y: 0)] as [CGPoint?] {
+            XCTAssertFalse(IslandMovePolicy.allowsRecovery(position: position, desktopMinX: -8000,
+                                                          notificationCount: 1, hasUnexpectedContent: false, complete: true))
+        }
+        for gate in 0..<3 {
+            XCTAssertFalse(IslandMovePolicy.allowsRecovery(position: hidden, desktopMinX: -8000,
+                                                          notificationCount: gate == 0 ? 0 : 1,
+                                                          hasUnexpectedContent: gate == 1, complete: gate != 2))
+        }
+    }
 }

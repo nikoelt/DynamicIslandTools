@@ -14,6 +14,12 @@ enum IslandNotificationStyle: Equatable {
 }
 
 enum IslandMovePolicy {
+    static func allowsRecovery(position: CGPoint?, desktopMinX: CGFloat,
+                               notificationCount: Int, hasUnexpectedContent: Bool, complete: Bool) -> Bool {
+        guard let position, position.x.isFinite, position.y.isFinite else { return false }
+        return position.x < desktopMinX - 5000 && notificationCount > 0 && !hasUnexpectedContent && complete
+    }
+
     static func allowsMove(enabled: Bool, trusted: Bool, hasNotch: Bool,
                            notificationCount: Int, hasUnexpectedContent: Bool, complete: Bool) -> Bool {
         enabled && trusted && hasNotch && notificationCount > 0 && !hasUnexpectedContent && complete
