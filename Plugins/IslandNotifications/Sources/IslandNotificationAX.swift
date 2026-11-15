@@ -216,6 +216,7 @@ private final class IslandAXSession: @unchecked Sendable {
 @MainActor
 final class IslandNotificationObserver {
     var onWindow: ((IslandAXElement) -> Void)?
+    var onRemoved: ((IslandAXElement) -> Void)?
     private var session: IslandAXSession?
     private var generation = 0
     private var starting = false
@@ -248,13 +249,16 @@ final class IslandNotificationObserver {
                 let application = AXUIElementCreateApplication(pid)
                 guard IslandAX.setMessagingTimeout(application) else { return nil }
                 var observer: AXObserver?
-                let status = AXObserverCreate(pid, { _, element, _, context in
+                let status = AXObserverCreate(pid, { _, element, notification, context in
                     guard let context else { return }
                     let address = UInt(bitPattern: context)
                     let element = IslandAXElement(value: element)
+                    let removed = CFEqual(notification, kAXUIElementDestroyedNotification as CFString)
                     MainActor.assumeIsolated {
                         guard let context = UnsafeMutableRawPointer(bitPattern: address) else { return }
-                        Unmanaged<IslandNotificationObserver>.fromOpaque(context).takeUnretainedValue().created(element.value)
+                        let owner = Unmanaged<IslandNotificationObserver>.fromOpaque(context).takeUnretainedValue()
+                        if removed { owner.onRemoved?(element) }
+                        else { owner.created(element.value) }
                     }
                 }, &observer)
                 guard status == .success, let observer,
@@ -304,6 +308,17 @@ final class IslandNotificationObserver {
         guard let session else { return [] }
         return await IslandAX.run {
             (IslandAX.value(session.application, kAXWindowsAttribute) as? [AXUIElement] ?? []).map { IslandAXElement(value: $0) }
+        }
+    }
+
+    func observeRemoval(of elements: [IslandAXElement]) async {
+        guard let session else { return }
+        let context = UInt(bitPattern: Unmanaged.passUnretained(self).toOpaque())
+        await IslandAX.run {
+            for element in elements where IslandAX.setMessagingTimeout(element.value) {
+                _ = AXObserverAddNotification(session.observer, element.value, kAXUIElementDestroyedNotification as CFString,
+                                              UnsafeMutableRawPointer(bitPattern: context))
+            }
         }
     }
 

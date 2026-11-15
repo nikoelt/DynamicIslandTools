@@ -29,7 +29,6 @@ final class IslandNotificationsController {
     private var hoverTimer: Timer?
     private var lifetimeTimer: Timer?
     private var blocked = false
-    private var lastMaintenance: TimeInterval = 0
     private var localeSubscription: AnyCancellable?
     private var appObservers: [NSObjectProtocol] = []
     private var workspaceObserver: NSObjectProtocol?
@@ -39,6 +38,10 @@ final class IslandNotificationsController {
         enabled = storage.bool(forKey: "enabled")
         presenter = IslandNotificationPresenter(localization: localization)
         observer.onWindow = { [weak self] in self?.receive($0) }
+        observer.onRemoved = { [weak self] element in
+            self?.hidden.removeAll { CFEqual($0.element, element.value) }
+            self?.ignored.removeAll { CFEqual($0.value, element.value) }
+        }
         presenter.onHoverChange = { [weak self] in self?.updateLifetime() }
         localeSubscription = PluginRuntimeLocalization.source.$revision.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.presenter.refreshLocalization() }
@@ -208,6 +211,14 @@ final class IslandNotificationsController {
             let currentTrust = AXIsProcessTrusted()
             let nextAnchor = Self.notchAnchor()
             if currentTrust != trusted || nextAnchor != anchor { refresh(); return }
+            await pruneStaleElements()
+            guard self.generation == generation else { return }
+            if snapshot.complete, !snapshot.unexpected {
+                hidden.removeAll { item in
+                    item.style == .temporary && CFEqual(item.window, window.value) &&
+                        !snapshot.groups.contains { CFEqual($0.element, item.element) }
+                }
+            }
             guard nextAnchor != nil,
                   IslandMovePolicy.allowsMove(enabled: enabled, trusted: currentTrust, hasNotch: true,
                                              notificationCount: snapshot.groups.count,
@@ -235,26 +246,23 @@ final class IslandNotificationsController {
                 notification.resolveIdentity()
                 queue.append(notification)
             }
+            await observer.observeRemoval(of: fresh.map { IslandAXElement(value: $0.element) })
+            guard self.generation == generation else { return }
             presenter.updateCount(queue.waiting.count)
             presentNext()
-            pruneStaleElements()
         }
     }
 
-    private func pruneStaleElements() {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastMaintenance >= 1 else { return }
-        lastMaintenance = now
+    private func pruneStaleElements() async {
         let hidden = hidden
         let ignored = ignored
         let generation = generation
-        Task {
-            let invalid = await IslandAX.run { hidden.filter { IslandAX.isInvalid($0.element) } }
-            let invalidIgnored = await IslandAX.run { ignored.filter { IslandAX.isInvalid($0.value) } }
-            guard self.generation == generation else { return }
-            self.hidden.removeAll { item in invalid.contains { $0 === item } }
-            self.ignored.removeAll { item in invalidIgnored.contains { CFEqual($0.value, item.value) } }
+        let (invalid, invalidIgnored) = await IslandAX.run {
+            (hidden.filter { IslandAX.isInvalid($0.element) }, ignored.filter { IslandAX.isInvalid($0.value) })
         }
+        guard self.generation == generation else { return }
+        self.hidden.removeAll { item in invalid.contains { $0 === item } }
+        self.ignored.removeAll { item in invalidIgnored.contains { CFEqual($0.value, item.value) } }
     }
 
     private func presentNext(checkBlocking: Bool = true) {
@@ -307,7 +315,8 @@ final class IslandNotificationsController {
             }
             guard self.generation == generation else { return }
             presenter.dismiss { [weak controller = self] in
-                guard let self = controller else { return }
+                guard let self = controller, self.generation == generation else { return }
+                if notification.style == .temporary { self.hidden.removeAll { $0 === notification } }
                 self.queue.finish(); self.lifetime = nil; self.closing = false
                 self.presentNext()
             }
