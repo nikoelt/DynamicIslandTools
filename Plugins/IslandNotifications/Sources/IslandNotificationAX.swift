@@ -2,7 +2,8 @@ import AppKit
 import ApplicationServices
 import OSLog
 
-// All cross-process AX messaging runs on this serial executor, never on the UI actor.
+// Ordinary cross-process AX messaging runs on this serial executor. Lifecycle
+// restoration is synchronous so plugin unload and app exit cannot abandon alerts.
 @globalActor
 actor IslandAXExecutor {
     static let shared = IslandAXExecutor()
@@ -17,12 +18,12 @@ enum IslandAX {
     static func run<T: Sendable>(_ operation: @IslandAXExecutor @Sendable () -> T) -> T { operation() }
 
     @discardableResult
-    static func setMessagingTimeout(_ element: AXUIElement) -> Bool {
+    nonisolated static func setMessagingTimeout(_ element: AXUIElement) -> Bool {
         // Elements returned by AX reads and callbacks do not inherit the app timeout.
         return AXUIElementSetMessagingTimeout(element, 0.05) == .success
     }
 
-    static func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+    nonisolated static func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
         guard setMessagingTimeout(element) else { return nil }
         var result: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &result) == .success else { return nil }
@@ -48,13 +49,13 @@ enum IslandAX {
         return unsafeDowncast(raw, to: AXUIElement.self)
     }
 
-    static func isInvalid(_ element: AXUIElement) -> Bool {
+    nonisolated static func isInvalid(_ element: AXUIElement) -> Bool {
         guard setMessagingTimeout(element) else { return false }
         var result: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &result) == .invalidUIElement
     }
 
-    static func position(_ element: AXUIElement) -> CGPoint? {
+    nonisolated static func position(_ element: AXUIElement) -> CGPoint? {
         guard let raw = value(element, kAXPositionAttribute), CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
         let value = unsafeDowncast(raw, to: AXValue.self)
         var point = CGPoint.zero
@@ -63,11 +64,27 @@ enum IslandAX {
         return point
     }
 
-    static func move(_ window: AXUIElement, to point: CGPoint) -> Bool {
+    nonisolated static func move(_ window: AXUIElement, to point: CGPoint) -> Bool {
         guard setMessagingTimeout(window) else { return false }
         var point = point
         guard let value = AXValueCreate(.cgPoint, &point) else { return false }
         return AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value) == .success
+    }
+
+    // The caller must finish restoration before returning from deactivate/quit.
+    // Every remote operation below uses the same 0.05-second element timeout.
+    nonisolated static func restorePersistentWindows(_ notifications: [IslandNotification], desktopMinX: CGFloat) {
+        let logger = Logger(subsystem: "MacTools.IslandNotifications", category: "lifecycle")
+        var restored: [AXUIElement] = []
+        for notification in notifications where notification.style == .persistent {
+            guard !restored.contains(where: { CFEqual($0, notification.window) }),
+                  !isInvalid(notification.element) else { continue }
+            if let position = position(notification.window), position.x >= desktopMinX - 5000 { continue }
+            if !move(notification.window, to: notification.originalPosition) {
+                logger.error("Could not restore a hidden persistent notification window")
+            }
+            restored.append(notification.window)
+        }
     }
 
     static func perform(_ name: String, on element: AXUIElement) -> Bool {

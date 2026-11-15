@@ -177,21 +177,7 @@ final class IslandNotificationsController {
         generation += 1; ready = false; receiving.removeAll(); pending.removeAll()
         observer.stop()
         presenter.hide()
-        let hidden = hidden
-        let desktopMinX = Self.desktopMinX
-        let logger = logger
-        Task { @IslandAXExecutor in
-            var restored: [AXUIElement] = []
-            for notification in hidden where notification.style == .persistent {
-                guard !restored.contains(where: { CFEqual($0, notification.window) }),
-                      !IslandAX.isInvalid(notification.element) else { continue }
-                if let position = IslandAX.position(notification.window), position.x >= desktopMinX - 5000 { continue }
-                if !IslandAX.move(notification.window, to: notification.originalPosition) {
-                    logger.error("Could not restore a hidden persistent notification window")
-                }
-                restored.append(notification.window)
-            }
-        }
+        IslandAX.restorePersistentWindows(hidden, desktopMinX: Self.desktopMinX)
         self.hidden.removeAll(); ignored.removeAll(); queue.removeAll()
         lifetimeTimer?.invalidate(); lifetimeTimer = nil
         lifetime = nil; closing = false; blocked = false
