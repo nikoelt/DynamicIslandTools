@@ -92,9 +92,11 @@ final class InputRemappingEventTap: InputRemappingEventTapping, @unchecked Senda
             | (CGEventMask(1) << CGEventType.keyUp.rawValue)
             | (CGEventMask(1) << CGEventType.flagsChanged.rawValue)
             | (CGEventMask(1) << CGEventType.scrollWheel.rawValue)
+        // Last among the session's taps, so a trigger is read as apps will see it: a tool such as
+        // Hyperkey adds modifiers in its own tap, and a Hyper key reads as Command alone before it.
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
+            place: .tailAppendEventTap,
             options: .defaultTap,
             eventsOfInterest: mask,
             callback: Self.callback,
@@ -522,7 +524,9 @@ final class InputRemappingEventTap: InputRemappingEventTapping, @unchecked Senda
 
         for event in [down, up] {
             event.flags = flags
-            postSynthetic(event)
+            // Past the session's taps, so the shortcut arrives exactly as configured: posted
+            // earlier, a modifier tool would add the modifiers still held for the trigger.
+            postSynthetic(event, at: .cgAnnotatedSessionEventTap)
         }
         return true
     }
@@ -559,8 +563,8 @@ final class InputRemappingEventTap: InputRemappingEventTapping, @unchecked Senda
         )?.cgEvent
     }
 
-    private func postSynthetic(_ event: CGEvent) {
+    private func postSynthetic(_ event: CGEvent, at location: CGEventTapLocation = .cghidEventTap) {
         MacToolsSyntheticInputEvent.mark(event)
-        event.post(tap: .cghidEventTap)
+        event.post(tap: location)
     }
 }
