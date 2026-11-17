@@ -4,4 +4,4 @@ type: added
 area: Dynamic Island Notifications
 ---
 
-Add opt-in Dynamic Island notification cards on notched displays, with hover pause, queued alerts, and preserved Notification Centre history. Keep keyboard focus and restore hidden alerts on exit.
+Add opt-in notification cards for the MacBook Pro camera island, with replies for Messages and Claude. A Notifications panel lists recent notifications, stacked by app, and opens the exact item.

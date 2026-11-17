@@ -54,7 +54,35 @@
   },
   "productStrings": {
     "display-name": "@displayName",
-    "summary": "@summary"
+    "summary": "@summary",
+    "discovery.notification-history": {
+      "ar": "سجل الإشعارات",
+      "de": "Mitteilungsverlauf",
+      "en": "Notification history",
+      "es": "Historial de notificaciones",
+      "fr": "Historique des notifications",
+      "ja": "通知履歴",
+      "ko": "알림 기록",
+      "pt": "Histórico de notificações",
+      "ru": "История уведомлений",
+      "tr": "Bildirim geçmişi",
+      "zh-Hans": "通知历史",
+      "zh-Hant": "通知歷史"
+    },
+    "discovery.reply-to-notifications": {
+      "ar": "الرد على الإشعارات",
+      "de": "Auf Mitteilungen antworten",
+      "en": "Reply to notifications",
+      "es": "Responder a notificaciones",
+      "fr": "Répondre aux notifications",
+      "ja": "通知に返信",
+      "ko": "알림에 답장",
+      "pt": "Responder a notificações",
+      "ru": "Ответ на уведомления",
+      "tr": "Bildirimleri yanıtla",
+      "zh-Hans": "回复通知",
+      "zh-Hant": "回覆通知"
+    }
   },
   "version": "1.0.0",
   "minHostVersion": "2.2.0",
@@ -94,7 +122,10 @@
     "keywords": [
       "dynamic island",
       "notifications",
-      "notch"
+      "notch",
+      "notification history",
+      "notification center",
+      "reply"
     ],
     "localizedSynonyms": {
       "zh-Hans": [
@@ -134,6 +165,10 @@
         "Dynamic Island Bildirimleri"
       ]
     },
+    "localizedSynonymRefs": [
+      "@productStrings.discovery.notification-history",
+      "@productStrings.discovery.reply-to-notifications"
+    ],
     "useCases": [
       {
         "id": "primary-use",
