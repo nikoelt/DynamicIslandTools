@@ -216,7 +216,7 @@ struct InputRemappingRule: Identifiable, Codable, Equatable, Sendable {
 
         func title(localization: PluginLocalization) -> String {
             switch self {
-            case let .shortcut(binding): localization.format("action.shortcut.format", defaultValue: "快捷键 %@%d", binding.modifiers.symbolString, binding.keyCode)
+            case let .shortcut(binding): localization.format("action.shortcut.format", defaultValue: "快捷键 %@", ShortcutFormatter.displayTokens(for: binding).joined())
             case let .keyTap(keyTap): localization.format(
                 "action.singleKey.format",
                 defaultValue: "单键 %@",

@@ -886,15 +886,12 @@ private struct InputRemappingRuleEditor: View {
                             Button(mouseInteractionTitle(interaction)) { mouseInteractionBinding.wrappedValue = interaction }
                         }
                     } label: {
-                        mappingMenuLabel(
-                            mouseInteractionTitle(draft.mouseInteraction),
-                            systemImage: "cursorarrow",
-                            width: InputRemappingEditorLayout.inputControlWidth
-                        )
+                        mappingMenuLabel(mouseInteractionTitle(draft.mouseInteraction), systemImage: "cursorarrow")
                     }
                     .menuStyle(.button)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .frame(maxWidth: .infinity)
                 }
             }
 
@@ -986,15 +983,12 @@ private struct InputRemappingRuleEditor: View {
                 Button(inputKindTitle(kind)) { inputKindBinding.wrappedValue = kind }
             }
         } label: {
-            mappingMenuLabel(
-                triggerTitle,
-                systemImage: inputKind.symbolName,
-                width: InputRemappingEditorLayout.inputControlWidth
-            )
+            mappingMenuLabel(triggerTitle, systemImage: inputKind.symbolName)
         }
         .menuStyle(.button)
         .buttonStyle(.bordered)
         .controlSize(.small)
+        .frame(maxWidth: .infinity)
     }
 
     private var actionMenu: some View {
@@ -1067,9 +1061,8 @@ private struct InputRemappingRuleEditor: View {
     private func shortcutTitle(_ shortcut: ShortcutBinding) -> String {
         localization.format(
             "settings.shortcut.current",
-            defaultValue: "%@%d",
-            shortcut.modifiers.symbolString,
-            shortcut.keyCode
+            defaultValue: "%@",
+            ShortcutFormatter.displayTokens(for: shortcut).joined()
         )
     }
 
@@ -1400,7 +1393,8 @@ private struct InputRemappingRuleEditor: View {
     private var triggerTitle: String {
         switch draft.trigger {
         case let .keyboard(keyCode, modifiers):
-            return localization.format("settings.trigger.keyboard.format", defaultValue: "Key %@%d", modifiers.symbolString, keyCode)
+            return localization.format("settings.trigger.keyboard.format", defaultValue: "Key %@",
+                                       ShortcutFormatter.displayTokens(for: ShortcutBinding(keyCode: keyCode, modifiers: modifiers)).joined())
         case let .mouseButton(number, modifiers, _):
             return localization.format("settings.trigger.mouse.format", defaultValue: "Mouse button %@%d", modifiers.symbolString, number)
         case let .scroll(direction, modifiers):

@@ -994,73 +994,73 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الاختصار %@%d"
+            "value": "الاختصار %@"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Verknüpfung %@%d"
+            "value": "Verknüpfung %@"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shortcut %@%d"
+            "value": "Shortcut %@"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Acceso directo %@%d"
+            "value": "Acceso directo %@"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Raccourci %@%d"
+            "value": "Raccourci %@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ショートカット %@%d"
+            "value": "ショートカット %@"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "바로가기 %@%d"
+            "value": "바로가기 %@"
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Atalho %@%d"
+            "value": "Atalho %@"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ярлык %@%d"
+            "value": "Ярлык %@"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kısayol %@%d"
+            "value": "Kısayol %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "快捷键 %@%d"
+            "value": "快捷键 %@"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "快鍵 %@%d"
+            "value": "快鍵 %@"
           }
         }
       }
@@ -4490,73 +4490,73 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@%d"
+            "value": "%@"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@%d"
+            "value": "%@"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@%d"
+            "value": "%@"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@%d"
+            "value": "%@"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@%d"
+            "value": "%@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@%d"
+            "value": "%@"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@%d"
+            "value": "%@"
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@%d"
+            "value": "%@"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@%d"
+            "value": "%@"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@%d"
+            "value": "%@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@%d"
+            "value": "%@"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@%d"
+            "value": "%@"
           }
         }
       }
@@ -7996,73 +7996,73 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Key %@%d"
+            "value": "Key %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "按键 %@%d"
+            "value": "按键 %@"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "按鍵 %@%d"
+            "value": "按鍵 %@"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tecla %@%d"
+            "value": "Tecla %@"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Touche %@%d"
+            "value": "Touche %@"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Клавиша %@%d"
+            "value": "Клавиша %@"
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tecla %@%d"
+            "value": "Tecla %@"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Taste %@%d"
+            "value": "Taste %@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "キー %@%d"
+            "value": "キー %@"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "키 %@%d"
+            "value": "키 %@"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "مفتاح %@%d"
+            "value": "مفتاح %@"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tuş %@%d"
+            "value": "Tuş %@"
           }
         }
       }
