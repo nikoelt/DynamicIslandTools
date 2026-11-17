@@ -6,12 +6,12 @@ Run `python3 scripts/plugins/generate-preferences-backup-inventory.py` after cha
 Declarations describe supported field boundaries. Runtime availability and export/restore failures are reported separately.
 See [the backup contract](preferences-backup.md) for exclusions and recovery limits.
 
-localOnly: 3; none: 25; partial: 36; portable: 7.
+localOnly: 4; none: 25; partial: 36; portable: 7.
 
 | Plugin | ID | Coverage | Exclusion codes |
 | --- | --- | --- | --- |
 | [AI Assistant](../../Plugins/AIAssistant) | `ai-assistant` | partial | credentials, permissions, private-content |
-| [AI Usage](../../Plugins/AIUsage) | `ai-usage` | partial | credentials, permissions, history |
+| [AI Usage](../../Plugins/AIUsage) | `ai-usage` | partial | history |
 | [Action Grid](../../Plugins/ActionGrid) | `action-grid` | portable | — |
 | [Activity Stats](../../Plugins/ActivityBar) | `activity-bar` | partial | local-activation, history |
 | [App Hotkeys](../../Plugins/AppHotkey) | `app-hotkey` | partial | application-paths |
@@ -45,6 +45,7 @@ localOnly: 3; none: 25; partial: 36; portable: 7.
 | [Homebrew Manager](../../Plugins/Homebrew) | `homebrew` | none | — |
 | [IP Check](../../Plugins/IPOverview) | `ip-overview` | partial | history, local-policy |
 | [Custom Shortcuts: Keyboard, Trackpad, Mouse](../../Plugins/InputRemapping) | `input-remapping` | partial | external-authorization |
+| [Dynamic Island Downloads](../../Plugins/IslandDownloads) | `island-downloads` | localOnly | local-activation, private-content |
 | [Dynamic Island Notifications](../../Plugins/IslandNotifications) | `island-notifications` | localOnly | local-activation, private-content |
 | [Keep Awake](../../Plugins/KeepAwake) | `keep-awake` | partial | local-activation |
 | [Key Stats](../../Plugins/KeyStats) | `key-stats` | localOnly | local-activation, history |
