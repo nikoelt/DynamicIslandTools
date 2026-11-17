@@ -1,3 +1,6 @@
+# The ported AI page keeps Vorssaint's Swift 5 concurrency model: its
+# readers hand work between a private queue and the main thread themselves.
 settings:
   base:
-    OTHER_LDFLAGS: -framework Security -framework LocalAuthentication
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
