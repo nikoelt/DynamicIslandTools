@@ -21,6 +21,22 @@ final class IslandNotificationHistoryTests: XCTestCase {
         XCTAssertFalse(IslandCenterMatch.stack(row, isApp: "Spark"))
     }
 
+    /// Notification Centre separates the parts of a description the way the system language does.
+    func testDescriptionsInOtherLanguagesStillMatchAndNameTheApp() {
+        let rows = ["メッセージ、Alex、明日会える？", "信息，Alex，明日会える？",
+                    "\u{200F}الرسائل،\u{200F} Alex،明日会える？"]
+        for (row, app) in zip(rows, ["メッセージ", "信息", "الرسائل"]) {
+            XCTAssertTrue(IslandCenterMatch.row(row, matchesApp: app, title: "Alex", body: "明日会える？"), row)
+            XCTAssertTrue(IslandCenterMatch.stack(row, isApp: app), row)
+            XCTAssertEqual(IslandNotification.appName(fromDescription: row, title: "Alex", body: "明日会える？"), app)
+        }
+        // The title inside the app's own name is not where the title starts.
+        XCTAssertEqual(IslandNotification.appName(fromDescription: "Mail Plus, Mail, Hello", title: "Mail", body: "Hello"),
+                       "Mail Plus")
+        XCTAssertEqual(IslandNotification.appName(fromDescription: "Spark Desktop, Desktop, Hi", title: "Desktop", body: "Hi"),
+                       "Spark Desktop")
+    }
+
     @MainActor
     func testListGroupsByAppNewestFirstAndKeepsALimit() {
         let history = IslandNotificationHistory()

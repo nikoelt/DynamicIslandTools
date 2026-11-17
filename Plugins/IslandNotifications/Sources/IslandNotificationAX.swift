@@ -164,13 +164,39 @@ enum IslandAX {
     }
 
     static func perform(_ name: String, on element: AXUIElement) -> Bool {
+        perform(anyOf: [name], on: element)
+    }
+
+    /// Performs the first action whose name is one of `names` (a custom action reads "Name:<name>\n…").
+    static func perform(anyOf names: Set<String>, on element: AXUIElement) -> Bool {
         guard setMessagingTimeout(element) else { return false }
         var raw: CFArray?
         guard AXUIElementCopyActionNames(element, &raw) == .success,
               let actions = raw as? [String],
-              let action = actions.first(where: { $0 == name || $0.hasPrefix("Name:\(name)\n") }) else { return false }
+              let action = actions.first(where: { action in
+                  names.contains(action) || names.contains { action.hasPrefix("Name:\($0)\n") }
+              }) else { return false }
         return AXUIElementPerformAction(element, action as CFString) == .success
     }
+
+    /// A Notification Centre action ("Close", "Show", "Clear All") under every name it has in the
+    /// languages Notification Centre ships, read from its own strings: the action is named in the
+    /// system language ("Schließen", "閉じる"), whatever language MacTools runs in.
+    nonisolated static func centerAction(_ key: String) -> Set<String> {
+        centerActionNames[key] ?? [key]
+    }
+
+    private nonisolated static let centerActionNames: [String: Set<String>] = {
+        let path = "/System/Library/CoreServices/NotificationCenter.app/Contents/Resources/Localizable.loctable"
+        guard let data = FileManager.default.contents(atPath: path),
+              let table = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: [String: Any]]
+        else { return [:] }
+        var names: [String: Set<String>] = [:]
+        for key in ["Close", "Show", "Clear All"] {
+            names[key] = Set(table.values.compactMap { $0[key] as? String }).union([key])
+        }
+        return names
+    }()
 
     nonisolated static func isPositionSettable(_ window: AXUIElement) -> Bool {
         guard setMessagingTimeout(window) else { return false }
@@ -206,6 +232,19 @@ final class IslandNotification: @unchecked Sendable {
         claudeChat != nil || (bundleIdentifier == "com.apple.MobileSMS" && IslandMessagesChat.isAvailable)
     }
 
+    /// A banner with a third line has a subtitle between the title and the message: for a group
+    /// conversation, the group's name. Apple draws it in the title's weight, the message in grey.
+    @MainActor var subtitle: String? {
+        guard lineCount > 2, let first = body.components(separatedBy: "\n").first, !first.isEmpty else { return nil }
+        return first
+    }
+
+    /// The message alone, without the subtitle line.
+    @MainActor var message: String {
+        guard let subtitle else { return displayBody }
+        return String(displayBody.dropFirst(subtitle.count)).trimmingCharacters(in: .newlines)
+    }
+
     /// Banners carry at most 1,024 characters; a body cut at that limit ends with "…".
     @MainActor var displayBody: String {
         claudeChat == nil && body.count == 1024 ? body + "…" : body
@@ -223,15 +262,30 @@ final class IslandNotification: @unchecked Sendable {
         self.lineCount = lineCount
     }
 
-    /// Extracts the sending app from a banner description such as "Messages, Alex, Hi".
+    /// The marks Notification Centre puts between the parts of a description, in every language it
+    /// ships: "Messages, Alex, Hi", "メッセージ、Alex、Hi", "信息，Alex，Hi", Arabic "،" with direction marks.
+    nonisolated static let descriptionSeparators = CharacterSet(charactersIn: ",、，،\u{200E}\u{200F}").union(.whitespaces)
+
+    /// Extracts the sending app from a banner description: the app comes first, then the title.
     nonisolated static func appName(fromDescription description: String, title: String, body: String) -> String? {
-        let trimmed = description.trimmingCharacters(in: .whitespaces)
+        let trimmed = description.trimmingCharacters(in: descriptionSeparators)
         guard !trimmed.isEmpty else { return nil }
-        for suffix in [", \(title), \(body)", ", \(title)"] where !title.isEmpty && trimmed.hasSuffix(suffix) {
-            let app = String(trimmed.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces)
-            if !app.isEmpty { return app }
+        if !title.isEmpty {
+            // The title where it starts a part (after a separator), not inside the app's own name.
+            var from = trimmed.startIndex
+            while let range = trimmed.range(of: title, range: from..<trimmed.endIndex) {
+                // Only where a list mark comes before it: a space alone is part of a name.
+                let before = trimmed[..<range.lowerBound]
+                let gap = before.reversed().prefix { $0.unicodeScalars.allSatisfy(descriptionSeparators.contains) }
+                if gap.contains(where: { ",、，،".contains($0) }) {
+                    let app = String(before).trimmingCharacters(in: descriptionSeparators)
+                    if !app.isEmpty { return app }
+                }
+                from = range.upperBound
+            }
         }
-        let first = trimmed.components(separatedBy: ", ").first?.trimmingCharacters(in: .whitespaces) ?? ""
+        let first = trimmed.split(whereSeparator: { $0.unicodeScalars.allSatisfy { ",、，،".unicodeScalars.contains($0) } })
+            .first.map { String($0).trimmingCharacters(in: descriptionSeparators) } ?? ""
         return first.isEmpty || first == title ? nil : first
     }
 
@@ -649,7 +703,10 @@ enum IslandClaudeReply {
             guard matches >= 2 else { return .failed }
         }
         guard let prompt = scan.prompt.map(IslandAXElement.init) else { return .failed }
-        let busy = scan.busy
+        // "Stop" is the English label; the session's own log says the same in every language.
+        let localID = chat.localID
+        let working = await Task.detached(priority: .userInitiated) { IslandClaudeTurnWatcher.isWorking(localID: localID) }.value
+        let busy = scan.busy || working
         // Never overwrite text the user left unsent in that chat.
         let existing = await IslandAX.run { promptText(prompt.value) }
         guard let existing else { return .failed }
@@ -720,7 +777,10 @@ enum IslandClaudeReply {
                 // The outer web area has no title; the chat page inside it does.
                 scan.chatTitle = IslandAX.value(element, kAXTitleAttribute, timeout: 0.5) as? String ?? ""
             case "AXTextArea":
-                if IslandAX.value(element, kAXDescriptionAttribute, timeout: 0.5) as? String == "Prompt" { scan.prompt = element }
+                // Claude's message box is its ProseMirror editor; "Prompt" is its English label.
+                let classes = IslandAX.value(element, "AXDOMClassList", timeout: 0.5) as? [String] ?? []
+                if classes.contains("ProseMirror")
+                    || IslandAX.value(element, kAXDescriptionAttribute, timeout: 0.5) as? String == "Prompt" { scan.prompt = element }
                 return
             case "AXButton":
                 let label = IslandAX.value(element, kAXDescriptionAttribute, timeout: 0.5) as? String ?? ""
@@ -786,7 +846,7 @@ final class IslandClaudeTurnWatcher {
             .appendingPathComponent("Library/Application Support/MacTools/ClaudeTurns", isDirectory: true)
     }
 
-    static var logRoots: [URL] {
+    nonisolated static var logRoots: [URL] {
         let home = FileManager.default.homeDirectoryForCurrentUser
         return [".claude/projects", ".config/claude/projects"].map { home.appendingPathComponent($0, isDirectory: true) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
@@ -846,6 +906,49 @@ final class IslandClaudeTurnWatcher {
     }
 
     isolated deinit { stop() }
+
+    /// Whether this desktop chat is in the middle of a turn, from its Claude Code session log: the
+    /// last entry is not Claude's reply that ends a turn, and the log moved in the last 15 minutes.
+    nonisolated static func isWorking(localID: String) -> Bool {
+        let root = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Claude/claude-code-sessions", isDirectory: true)
+        guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { return false }
+        var session: String?
+        for case let file as URL in enumerator where file.lastPathComponent.hasPrefix("local_") && file.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: file),
+                  let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  info["sessionId"] as? String == localID else { continue }
+            session = info["cliSessionId"] as? String ?? info["lastAssistantCliSessionId"] as? String
+            break
+        }
+        guard let session else { return false }
+        for root in logRoots {
+            guard let projects = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { continue }
+            for project in projects {
+                let log = project.appendingPathComponent(session + ".jsonl")
+                guard let attributes = try? FileManager.default.attributesOfItem(atPath: log.path),
+                      let modified = attributes[.modificationDate] as? Date else { continue }
+                guard Date().timeIntervalSince(modified) < 15 * 60, let handle = try? FileHandle(forReadingFrom: log) else { return false }
+                defer { try? handle.close() }
+                let size = (attributes[.size] as? UInt64) ?? 0
+                try? handle.seek(toOffset: size > 65_536 ? size - 65_536 : 0)
+                let tail = handle.readDataToEndOfFile()
+                for line in tail.split(separator: 0x0A).reversed() {
+                    guard let entry = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                          let type = entry["type"] as? String else { continue }
+                    if type == "assistant" {
+                        let stop = (entry["message"] as? [String: Any])?["stop_reason"] as? String
+                        return !["end_turn", "stop_sequence", "max_tokens", "refusal"].contains(stop ?? "")
+                    }
+                    if type == "user" {
+                        return !String(decoding: line, as: UTF8.self).contains("[Request interrupted")
+                    }
+                }
+                return false
+            }
+        }
+        return false
+    }
 
     /// The desktop chat that runs this Claude Code session (none for terminal sessions).
     nonisolated static func desktopChat(forSession sessionID: String) -> IslandClaudeChat? {

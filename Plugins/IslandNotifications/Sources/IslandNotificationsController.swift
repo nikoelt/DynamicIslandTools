@@ -735,7 +735,7 @@ final class IslandNotificationsController {
             // releases offered "Show". A banner lives about 5 s; after that only the app can open.
             let opened = await IslandAX.run { () -> Bool in
                 IslandAX.perform(kAXPressAction as String, on: notification.element)
-                    || IslandAX.perform("Show", on: notification.element)
+                    || IslandAX.perform(anyOf: IslandAX.centerAction("Show"), on: notification.element)
             }
             logger.notice("card open banner=\(opened, privacy: .public)")
             guard self.generation == generation else { return }
@@ -759,7 +759,8 @@ final class IslandNotificationsController {
     // there would (see IslandCenterPress); the list and Notification Centre stay one record.
 
     private func record(_ notification: IslandNotification) {
-        let description = notification.identityHints.first { $0.contains(", ") } ?? ""
+        // The description is the longest hint: it holds the app, the title and the message.
+        let description = notification.identityHints.max { $0.count < $1.count } ?? ""
         let centerApp = notification.claudeChat == nil
             ? IslandNotification.appName(fromDescription: description, title: notification.title, body: notification.body)
             : nil
@@ -827,7 +828,7 @@ final class IslandNotificationsController {
             if dismissNative, notification.style == .persistent {
                 await IslandAX.run {
                     if let position = IslandAX.position(notification.window), position.x < desktopMinX - 5000,
-                       !IslandAX.perform("Close", on: notification.element) {
+                       !IslandAX.perform(anyOf: IslandAX.centerAction("Close"), on: notification.element) {
                         _ = IslandAX.move(notification.window, to: notification.originalPosition)
                     }
                 }

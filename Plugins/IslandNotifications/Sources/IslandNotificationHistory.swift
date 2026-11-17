@@ -20,6 +20,17 @@ struct IslandHistoryEntry: Identifiable, Equatable {
     let lineCount: Int
 
     var groupKey: String { bundleIdentifier ?? appName }
+
+    /// A third banner line is a subtitle (a group conversation's name), drawn in the title's weight.
+    var subtitle: String? {
+        guard lineCount > 2, let first = body.components(separatedBy: "\n").first, !first.isEmpty else { return nil }
+        return first
+    }
+
+    var message: String {
+        guard let subtitle else { return body }
+        return String(body.dropFirst(subtitle.count)).trimmingCharacters(in: .newlines)
+    }
 }
 
 /// The notifications the island has shown since MacTools started, newest first, as Notification
@@ -60,22 +71,41 @@ final class IslandNotificationHistory: ObservableObject {
 /// Matches the panel's entries to Notification Centre's rows. A row reads "<App>, <title>, <body>".
 enum IslandCenterMatch {
     static func normalized(_ text: String) -> String {
-        text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+        text.unicodeScalars.filter { $0 != "\u{200E}" && $0 != "\u{200F}" }.map(String.init).joined()
+            .split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
     }
 
-    /// The row is this notification: same app and title, and the start of its text.
+    /// The row is this notification: it starts with the app, then has the title and the start of
+    /// its text. The marks between the parts depend on the language (", " "、" "，" "،").
     static func row(_ description: String, matchesApp app: String, title: String, body: String) -> Bool {
         let row = normalized(description)
-        let head = normalized("\(app), \(title)")
-        guard row == head || row.hasPrefix(head + ",") else { return false }
+        let title = normalized(title)
+        // The title is the whole next part: it starts right after the app and ends at a mark.
+        guard let rest = afterApp(row, app: app), rest.hasPrefix(title) else { return false }
+        let afterTitle = rest.dropFirst(title.count)
+        guard afterTitle.isEmpty || isMark(afterTitle) else { return false }
         let text = normalized(body).trimmingCharacters(in: CharacterSet(charactersIn: "…"))
         guard !text.isEmpty else { return true }
-        return row.contains(String(text.prefix(40)))
+        return afterTitle.contains(String(text.prefix(40)))
     }
 
     /// A collapsed stack of this app's notifications; only its newest shows in the description.
     static func stack(_ description: String, isApp app: String) -> Bool {
-        normalized(description).hasPrefix(normalized(app) + ",")
+        afterApp(normalized(description), app: app) != nil
+    }
+
+    /// What follows the app's name and the mark after it, when the description starts with the app.
+    private static func afterApp(_ row: String, app: String) -> Substring? {
+        let app = normalized(app)
+        guard !app.isEmpty, row.hasPrefix(app) else { return nil }
+        let rest = row.dropFirst(app.count)
+        guard isMark(rest) else { return nil }
+        return rest.drop { $0.unicodeScalars.allSatisfy(IslandNotification.descriptionSeparators.contains) }
+    }
+
+    /// Text that starts with a list mark (", " "、" "，" "،"), not just a space inside a name.
+    private static func isMark(_ text: Substring) -> Bool {
+        text.trimmingPrefix(while: { $0 == " " }).first.map { ",、，،".contains($0) } ?? false
     }
 }
 

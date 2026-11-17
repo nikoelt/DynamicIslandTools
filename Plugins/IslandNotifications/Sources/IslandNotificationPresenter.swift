@@ -583,9 +583,14 @@ private final class IslandNotificationCard: NSView {
         let text = NSMutableAttributedString(string: notification.title, attributes: [
             .font: Layout.titleFont, .foregroundColor: NSColor.white,
         ])
-        if !notification.body.isEmpty {
-            let oneLine = notification.body.replacingOccurrences(of: "\n", with: " ")
-            text.append(NSAttributedString(string: (notification.title.isEmpty ? "" : "  ") + oneLine, attributes: [
+        if let subtitle = notification.subtitle {
+            text.append(NSAttributedString(string: (notification.title.isEmpty ? "" : "  ") + subtitle, attributes: [
+                .font: Layout.titleFont, .foregroundColor: NSColor.white,
+            ]))
+        }
+        if !notification.message.isEmpty {
+            let oneLine = notification.message.replacingOccurrences(of: "\n", with: " ")
+            text.append(NSAttributedString(string: (text.length == 0 ? "" : "  ") + oneLine, attributes: [
                 .font: Layout.bodyFont, .foregroundColor: NSColor.white.withAlphaComponent(0.55),
             ]))
         }
@@ -597,9 +602,19 @@ private final class IslandNotificationCard: NSView {
             .font: Layout.titleFont, .foregroundColor: NSColor.white, .paragraphStyle: truncating,
         ])
         // macOS banners carry at most 1,024 characters; mark a body cut at that limit.
-        bodyField.stringValue = notification.displayBody
         bodyField.font = Layout.bodyFont
         bodyField.textColor = NSColor.white.withAlphaComponent(0.7)
+        // A subtitle (a group's name) heads the message in the title's weight, as Apple draws it.
+        let bodyText = NSMutableAttributedString()
+        if let subtitle = notification.subtitle {
+            bodyText.append(NSAttributedString(string: subtitle + (notification.message.isEmpty ? "" : "\n"), attributes: [
+                .font: Layout.titleFont, .foregroundColor: NSColor.white,
+            ]))
+        }
+        bodyText.append(NSAttributedString(string: notification.message, attributes: [
+            .font: Layout.bodyFont, .foregroundColor: NSColor.white.withAlphaComponent(0.7),
+        ]))
+        bodyField.attributedStringValue = bodyText
         bodyField.maximumNumberOfLines = previewLines
         bodyField.lineBreakMode = .byWordWrapping
         bodyField.cell?.wraps = true

@@ -53,8 +53,8 @@ enum IslandCenterPress {
         }
         let done = await IslandAX.run { () -> Bool in
             guard let row = findRow(app.value, target: target) else { return false }
-            let name = action == .open ? kAXPressAction as String : "Close"
-            return IslandAX.perform(name, on: row)
+            let names: Set<String> = action == .open ? [kAXPressAction as String] : IslandAX.centerAction("Close")
+            return IslandAX.perform(anyOf: names, on: row)
         }
         let elapsed = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
         logger.notice("center \(action == .open ? "open" : "clear", privacy: .public) found=\(done, privacy: .public) ms=\(elapsed, privacy: .public) wasOpen=\(wasOpen, privacy: .public)")

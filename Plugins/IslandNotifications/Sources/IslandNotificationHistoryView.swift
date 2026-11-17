@@ -195,8 +195,13 @@ private struct IslandHistoryCard: View {
                             .lineLimit(1)
                             .fixedSize()
                     }
-                    if !entry.body.isEmpty {
-                        Text(entry.body)
+                    if let subtitle = entry.subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    if !entry.message.isEmpty {
+                        Text(entry.message)
                             .font(.system(size: 13))
                             .lineLimit(4)
                             .multilineTextAlignment(.leading)
