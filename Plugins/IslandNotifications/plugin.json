@@ -67,7 +67,8 @@
   },
   "capabilities": {
     "panelItems": [
-      "row"
+      "row",
+      "widget"
     ],
     "settings": "form"
   },

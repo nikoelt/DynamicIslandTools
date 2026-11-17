@@ -71,6 +71,82 @@ enum IslandAX {
         return AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value) == .success
     }
 
+    nonisolated static func frame(_ element: AXUIElement) -> CGRect? {
+        guard let origin = position(element),
+              let raw = value(element, kAXSizeAttribute), CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
+        let value = unsafeDowncast(raw, to: AXValue.self)
+        var size = CGSize.zero
+        guard AXValueGetType(value) == .cgSize, AXValueGetValue(value, .cgSize, &size),
+              size.width.isFinite, size.height.isFinite else { return nil }
+        return CGRect(origin: origin, size: size)
+    }
+
+    /// Display rectangles in the global top-left coordinates AX positions use.
+    nonisolated static func displayBounds() -> [CGRect] {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [] }
+        return ids.prefix(Int(count)).map { CGDisplayBounds($0) }
+    }
+
+    /// nil when the frame can't be read: unknown is never treated as off screen.
+    nonisolated static func isOnAnyDisplay(_ window: AXUIElement) -> Bool? {
+        guard let frame = frame(window) else { return nil }
+        let displays = displayBounds()
+        guard !displays.isEmpty else { return nil }
+        return displays.contains { $0.intersects(frame) }
+    }
+
+    enum OffScreenMove: Sendable {
+        /// Moved, and confirmed to be on no display. `from` is where it was.
+        case moved(from: CGPoint)
+        /// Already on no display (moved earlier); `at` is where it sits now.
+        case alreadyOff(at: CGPoint)
+        case failed
+    }
+
+    /// Moves a NotificationCenter window off screen and re-reads it to confirm. A window that ignores
+    /// the move, or still lands on a display, is put back where it was and reported as failed.
+    nonisolated static func moveOffScreen(_ window: AXUIElement, to offscreen: CGPoint) -> OffScreenMove {
+        let displays = displayBounds()
+        guard let before = frame(window), !displays.isEmpty else { return .failed }
+        guard displays.contains(where: { $0.intersects(before) }) else { return .alreadyOff(at: before.origin) }
+        guard isPositionSettable(window), move(window, to: offscreen) else { return .failed }
+        guard isOnAnyDisplay(window) == false else {
+            _ = move(window, to: before.origin)
+            return .failed
+        }
+        return .moved(from: before.origin)
+    }
+
+    /// Puts a window MacTools moved back where it was, unless NotificationCenter already placed it
+    /// again itself or it is gone. Returns false only when a needed move failed.
+    @discardableResult
+    nonisolated static func restore(_ window: AXUIElement, to original: CGPoint) -> Bool {
+        guard !isInvalid(window), isOnAnyDisplay(window) == false else { return true }
+        return move(window, to: original)
+    }
+
+    /// Notification Centre has a focused window only while its own panel is open; banners never take
+    /// focus (AXFocusedWindow is AXNoValue while one shows). nil = the query failed: unknown.
+    nonisolated static func hasFocusedWindow(_ application: AXUIElement) -> Bool? {
+        guard setMessagingTimeout(application) else { return nil }
+        var result: CFTypeRef?
+        let error = AXUIElementCopyAttributeValue(application, kAXFocusedWindowAttribute as CFString, &result)
+        if error == .noValue { return false }
+        guard error == .success, let result, CFGetTypeID(result) == AXUIElementGetTypeID() else { return nil }
+        return true
+    }
+
+    /// Synchronous so stop, unload and quit never leave a window off screen.
+    nonisolated static func restoreMovedWindows(_ records: [IslandMovedWindow]) {
+        for record in records where !restore(record.window, to: record.original) {
+            Logger(subsystem: "MacTools.IslandNotifications", category: "lifecycle")
+                .error("Could not put back a moved notification window")
+        }
+    }
+
     // The caller must finish restoration before returning from deactivate/quit.
     // Every remote operation below uses the same 0.05-second element timeout.
     nonisolated static func restorePersistentWindows(_ notifications: [IslandNotification], desktopMinX: CGFloat) {
@@ -96,7 +172,7 @@ enum IslandAX {
         return AXUIElementPerformAction(element, action as CFString) == .success
     }
 
-    static func isPositionSettable(_ window: AXUIElement) -> Bool {
+    nonisolated static func isPositionSettable(_ window: AXUIElement) -> Bool {
         guard setMessagingTimeout(window) else { return false }
         var settable = DarwinBoolean(false)
         return AXUIElementIsAttributeSettable(window, kAXPositionAttribute as CFString, &settable) == .success && settable.boolValue
@@ -112,12 +188,31 @@ final class IslandNotification: @unchecked Sendable {
     let title: String
     let body: String
     let identityHints: [String]
+    /// Text lines in the banner. A third line is a subtitle, which group conversations use.
+    let lineCount: Int
+    /// When MacTools received it (system uptime).
+    let arrivedAt = ProcessInfo.processInfo.systemUptime
+    /// A header label from the banner, e.g. "TIME-SENSITIVE".
+    @MainActor var label: String?
     @MainActor var appURL: URL?
     @MainActor var appName: String?
     @MainActor var appIcon: NSImage?
+    @MainActor var bundleIdentifier: String? { appURL.flatMap { Bundle(url: $0)?.bundleIdentifier } }
+    /// Set for a card made from a finished Claude chat turn (no system banner behind it).
+    @MainActor var claudeChat: IslandClaudeChat?
+    /// Claude chat cards and Messages banners get the inline reply field. Messages replies go only
+    /// to the exact conversation id from Messages' history, so they need that history to be readable.
+    @MainActor var canReply: Bool {
+        claudeChat != nil || (bundleIdentifier == "com.apple.MobileSMS" && IslandMessagesChat.isAvailable)
+    }
+
+    /// Banners carry at most 1,024 characters; a body cut at that limit ends with "…".
+    @MainActor var displayBody: String {
+        claudeChat == nil && body.count == 1024 ? body + "…" : body
+    }
 
     init(element: AXUIElement, window: AXUIElement, originalPosition: CGPoint,
-         style: IslandNotificationStyle, title: String, body: String, identityHints: [String]) {
+         style: IslandNotificationStyle, title: String, body: String, identityHints: [String], lineCount: Int = 2) {
         self.element = element
         self.window = window
         self.originalPosition = originalPosition
@@ -125,6 +220,7 @@ final class IslandNotification: @unchecked Sendable {
         self.title = title
         self.body = body
         self.identityHints = identityHints
+        self.lineCount = lineCount
     }
 
     /// Extracts the sending app from a banner description such as "Messages, Alex, Hi".
@@ -152,7 +248,9 @@ final class IslandNotification: @unchecked Sendable {
                 ?? Self.installedApplication(named: hint)
             guard let url, url.path != "/System/Library/CoreServices/NotificationCenter.app" else { continue }
             appURL = url
-            appName = running?.localizedName ?? FileManager.default.displayName(atPath: url.path)
+            // Finder's display name keeps ".app" when extensions are shown; the app name never does.
+            let fileName = FileManager.default.displayName(atPath: url.path)
+            appName = running?.localizedName ?? (fileName.hasSuffix(".app") ? String(fileName.dropLast(4)) : fileName)
             appIcon = running?.icon ?? NSWorkspace.shared.icon(forFile: url.path)
             return
         }
@@ -176,6 +274,9 @@ final class IslandNotification: @unchecked Sendable {
 /// A complete structural read is required before moving a full-screen AX window.
 struct IslandAXWindowSnapshot: @unchecked Sendable {
     struct Group {
+        var lines = 2
+        /// A small all-caps header above the title, e.g. "TIME-SENSITIVE".
+        var label: String?
         let element: AXUIElement
         let style: IslandNotificationStyle
         let title: String
@@ -188,37 +289,79 @@ struct IslandAXWindowSnapshot: @unchecked Sendable {
 
     @IslandAXExecutor init(window: AXUIElement) {
         var budget = 300
-        func walk(_ element: AXUIElement, depth: Int) {
+        func card(_ element: AXUIElement, style: IslandNotificationStyle, children: [AXUIElement]) {
+            var text: [String] = []
+            var hints = [kAXDescriptionAttribute, kAXTitleAttribute, kAXIdentifierAttribute].map { IslandAX.string(element, $0) }
+            for child in children {
+                let role = IslandAX.string(child, kAXRoleAttribute)
+                if role == kAXStaticTextRole {
+                    text.append(IslandAX.string(child, kAXValueAttribute))
+                } else if role == kAXImageRole {
+                    hints += [kAXDescriptionAttribute, kAXTitleAttribute, kAXIdentifierAttribute].map { IslandAX.string(child, $0) }
+                }
+            }
+            guard !text.isEmpty, text.contains(where: { !$0.isEmpty }) else { complete = false; return }
+            // Time Sensitive (and similar) banners put a short all-caps label above the title.
+            var label: String?
+            if text.count >= 3, let first = text.first, first.count <= 24,
+               first.rangeOfCharacter(from: .letters) != nil, first.rangeOfCharacter(from: .lowercaseLetters) == nil {
+                label = first
+                text.removeFirst()
+            }
+            let title = text.first ?? ""
+            let body = text.dropFirst().joined(separator: "\n")
+            // macOS 27 describes a banner as "<App>, <title>, <body>"; the app comes first.
+            if let app = IslandNotification.appName(fromDescription: hints.first ?? "", title: title, body: body) {
+                hints.insert(app, at: 0)
+            }
+            var group = Group(element: element, style: style, title: title, body: body, hints: hints)
+            group.lines = text.count
+            group.label = label
+            groups.append(group)
+        }
+        /// `stack` is set inside a grouped stack: a plain group there that directly holds the text is
+        /// one complete card of that stack (Vorssaint's findStackCards does the same).
+        func walk(_ element: AXUIElement, depth: Int, stack: IslandNotificationStyle? = nil) {
             guard complete, !unexpected else { return }
             guard budget > 0, depth < 20 else { complete = false; return }
             budget -= 1
             let role = IslandAX.string(element, kAXRoleAttribute)
             let subrole = IslandAX.string(element, kAXSubroleAttribute)
-            if let style = IslandNotificationStyle(subrole: subrole), role == kAXGroupRole {
+            if role == kAXGroupRole, let stackStyle = IslandNotificationStyle(stackSubrole: subrole) {
                 guard let children = IslandAX.children(element) else { complete = false; return }
-                var text: [String] = []
-                var hints = [kAXDescriptionAttribute, kAXTitleAttribute, kAXIdentifierAttribute].map { IslandAX.string(element, $0) }
+                // A stack that holds the text itself is a single card; otherwise descend into its cards.
+                if children.contains(where: { IslandAX.string($0, kAXRoleAttribute) == kAXStaticTextRole }) {
+                    card(element, style: stackStyle, children: children)
+                    return
+                }
                 for child in children {
-                    let role = IslandAX.string(child, kAXRoleAttribute)
-                    if role == kAXStaticTextRole {
-                        text.append(IslandAX.string(child, kAXValueAttribute))
-                    } else if role == kAXImageRole {
-                        hints += [kAXDescriptionAttribute, kAXTitleAttribute, kAXIdentifierAttribute].map { IslandAX.string(child, $0) }
-                    }
+                    walk(child, depth: depth + 1, stack: stackStyle)
+                    if unexpected || !complete { return }
                 }
-                guard !text.isEmpty, text.contains(where: { !$0.isEmpty }) else { complete = false; return }
-                let title = text.first ?? ""
-                let body = text.dropFirst().joined(separator: "\n")
-                // macOS 27 describes a banner as "<App>, <title>, <body>"; the app comes first.
-                if let app = IslandNotification.appName(fromDescription: hints.first ?? "", title: title, body: body) {
-                    hints.insert(app, at: 0)
+                return
+            }
+            if role == kAXGroupRole, let style = IslandNotificationStyle(subrole: subrole) {
+                guard let children = IslandAX.children(element) else { complete = false; return }
+                card(element, style: style, children: children)
+                return
+            }
+            if let stack, role == kAXGroupRole, subrole.isEmpty {
+                guard let children = IslandAX.children(element) else { complete = false; return }
+                if children.contains(where: { IslandAX.string($0, kAXRoleAttribute) == kAXStaticTextRole }) {
+                    card(element, style: stack, children: children)
+                    return
                 }
-                groups.append(Group(element: element, style: style, title: title, body: body, hints: hints))
+                for child in children {
+                    walk(child, depth: depth + 1, stack: stack)
+                    if unexpected || !complete { return }
+                }
                 return
             }
             // Structural wrappers are allowed; history, controls and unrelated text aren't.
             // macOS 27 wraps banners in a SwiftUI hosting container (AXGroup/AXHostingView) under the window.
+            // Since 2026-11-16 the banner scroll area can also be AXScrollArea/AXScrollAreaAutoFocus.
             let structuralSubrole = subrole.isEmpty || subrole == "AXSystemDialog" || (role == kAXGroupRole && subrole == "AXHostingView")
+                || (role == kAXScrollAreaRole && subrole == "AXScrollAreaAutoFocus")
             guard [kAXWindowRole, kAXGroupRole, kAXScrollAreaRole].contains(role), structuralSubrole else {
                 unexpected = true; return
             }
@@ -251,6 +394,8 @@ private final class IslandAXSession: @unchecked Sendable {
 final class IslandNotificationObserver {
     var onWindow: ((IslandAXElement) -> Void)?
     var onRemoved: ((IslandAXElement) -> Void)?
+    /// Notification Centre's focused window changed: its panel opened or closed.
+    var onFocusChanged: (() -> Void)?
     private var session: IslandAXSession?
     private var generation = 0
     private var starting = false
@@ -287,6 +432,9 @@ final class IslandNotificationObserver {
                 guard status == .success, let observer,
                       AXObserverAddNotification(observer, application, kAXCreatedNotification as CFString,
                                                 UnsafeMutableRawPointer(bitPattern: context)) == .success else { return nil }
+                // Optional: without it, every read still checks focus first.
+                _ = AXObserverAddNotification(observer, application, kAXFocusedWindowChangedNotification as CFString,
+                                              UnsafeMutableRawPointer(bitPattern: context))
                 return IslandAXSession(observer: observer, application: application)
             }
             guard self.generation == generation else {
@@ -334,6 +482,14 @@ final class IslandNotificationObserver {
         }
     }
 
+    /// Whether Notification Centre's own panel is open. nil when unknown (not attached, or the query failed).
+    func centerFocus() async -> Bool? {
+        guard let session else { return nil }
+        return await IslandAX.run { IslandAX.hasFocusedWindow(session.application) }
+    }
+
+    fileprivate func focusChanged() { onFocusChanged?() }
+
     func observeRemoval(of elements: [IslandAXElement]) async {
         guard let session else { return }
         let context = UInt(bitPattern: Unmanaged.passUnretained(self).toOpaque())
@@ -378,6 +534,7 @@ final class IslandNotificationObserver {
         await IslandAX.run {
             if IslandAX.setMessagingTimeout(session.application) {
                 AXObserverRemoveNotification(session.observer, session.application, kAXCreatedNotification as CFString)
+                AXObserverRemoveNotification(session.observer, session.application, kAXFocusedWindowChangedNotification as CFString)
             }
         }
     }
@@ -407,10 +564,440 @@ private func islandAXObserverCallback(_ observer: AXObserver, _ element: AXUIEle
     let address = UInt(bitPattern: context)
     let wrapped = IslandAXElement(value: element)
     let removed = CFEqual(notification, kAXUIElementDestroyedNotification as CFString)
+    let focus = CFEqual(notification, kAXFocusedWindowChangedNotification as CFString)
     MainActor.assumeIsolated {
         guard let context = UnsafeMutableRawPointer(bitPattern: address) else { return }
         let owner = Unmanaged<IslandNotificationObserver>.fromOpaque(context).takeUnretainedValue()
         if removed { owner.onRemoved?(wrapped) }
+        else if focus { owner.focusChanged() }
         else { owner.created(wrapped.value) }
+    }
+}
+
+/// Replies into a Claude Code chat in the desktop app without bringing Claude forward. Claude has no
+/// scripting interface, so this drives its accessibility interface: when another chat is open, that
+/// chat's sidebar entry is pressed in the background; nothing is typed until the window shows exactly
+/// the expected chat; an unsent draft in Claude is never overwritten, and a failed send leaves the
+/// box as it was. Claude is never brought forward: its own chat link (which always activates it) is
+/// used only while Claude is already in front.
+enum IslandClaudeReply {
+    static let bundleIdentifier = "com.anthropic.claudefordesktop"
+    /// Steps only, never message text.
+    private static let logger = Logger(subsystem: "MacTools.IslandNotifications", category: "reply")
+
+    /// One pass over Claude's focused window (a few hundred elements).
+    fileprivate struct Scan: @unchecked Sendable {
+        var chatTitle = ""
+        var prompt: AXUIElement?
+        var send: AXUIElement?
+        var busy = false
+        var sidebarEntries: [AXUIElement] = []
+    }
+
+    @MainActor
+    static func send(_ text: String, to chat: IslandClaudeChat) async -> IslandReplyOutcome {
+        guard chat.isUnique else { return .ambiguousChat }
+        guard let claude = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).first else {
+            return .failed
+        }
+        let pid = claude.processIdentifier
+        // Electron exposes its page only while asked to. It stays on afterwards: switching it off
+        // makes every later reply wait about two seconds while Claude rebuilds its page.
+        await IslandAX.run { enableWebAccessibility(pid: pid) }
+        return await deliver(text, pid: pid, chat: chat)
+    }
+
+    /// The page title is exactly "<chat title> - Claude Code" (so "Foo" never matches "Foo bar").
+    nonisolated static func isShowing(_ title: String, in pageTitle: String) -> Bool {
+        pageTitle == title + " - Claude Code" || pageTitle == title + " - Claude"
+    }
+
+    @MainActor
+    private static func deliver(_ text: String, pid: pid_t, chat: IslandClaudeChat) async -> IslandReplyOutcome {
+        let title = chat.title
+        // Right after accessibility is switched on, Claude needs a moment to expose its page.
+        var scan = IslandClaudeReply.Scan()
+        var attempts = 0
+        while attempts < 16 {
+            attempts += 1
+            scan = await IslandAX.run { read(pid: pid, sidebarTitle: title) }
+            if scan.prompt != nil, !scan.chatTitle.isEmpty { break }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        logger.notice("claude page ready=\(scan.prompt != nil, privacy: .public) attempts=\(attempts, privacy: .public) showing=\(isShowing(title, in: scan.chatTitle), privacy: .public) entries=\(scan.sidebarEntries.count, privacy: .public)")
+        guard scan.prompt != nil, !scan.chatTitle.isEmpty else { return .failed }
+        if !isShowing(title, in: scan.chatTitle) {
+            if scan.sidebarEntries.count == 1, let entry = scan.sidebarEntries.first.map(IslandAXElement.init) {
+                _ = await IslandAX.run { AXUIElementPerformAction(entry.value, kAXPressAction as CFString) == .success }
+            } else if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, let link = chat.link {
+                // Claude's link always brings Claude forward, so it is used only when Claude is
+                // already in front. Otherwise the reply fails and the card offers to open the chat:
+                // Claude never flashes up behind a reply.
+                _ = try? await NSWorkspace.shared.open(link)
+            } else {
+                logger.notice("claude chat not in the sidebar")
+                return .failed
+            }
+            // Wait until the chat has opened and stayed open for two checks in a row.
+            var matches = 0
+            for _ in 0..<20 where matches < 2 {
+                try? await Task.sleep(for: .milliseconds(150))
+                scan = await IslandAX.run { read(pid: pid, sidebarTitle: nil) }
+                matches = scan.prompt != nil && isShowing(title, in: scan.chatTitle) ? matches + 1 : 0
+            }
+            logger.notice("claude chat opened=\(matches >= 2, privacy: .public)")
+            guard matches >= 2 else { return .failed }
+        }
+        guard let prompt = scan.prompt.map(IslandAXElement.init) else { return .failed }
+        let busy = scan.busy
+        // Never overwrite text the user left unsent in that chat.
+        let existing = await IslandAX.run { promptText(prompt.value) }
+        guard let existing else { return .failed }
+        guard existing.isEmpty else { logger.notice("claude chat has an unsent draft"); return .claudeDraft }
+        let filled = await IslandAX.run { () -> Bool in
+            guard AXUIElementSetAttributeValue(prompt.value, kAXValueAttribute as CFString, text as CFString) == .success else { return false }
+            return AXUIElementSetAttributeValue(prompt.value, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
+        }
+        guard filled else { return .failed }
+        try? await Task.sleep(for: .milliseconds(150))
+        // Idle: press Claude's Send button (it appears once there is text). Working: Command-Return
+        // queues the reply instead of interrupting. Both work with Claude in the background.
+        let pressed = busy ? false : await IslandAX.run { () -> Bool in
+            guard let send = read(pid: pid, sidebarTitle: nil).send else { return false }
+            return AXUIElementPerformAction(send, kAXPressAction as CFString) == .success
+        }
+        if !pressed {
+            let source = CGEventSource(stateID: .privateState)
+            for down in [true, false] {
+                let event = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: down)
+                if busy { event?.flags = .maskCommand }
+                event?.postToPid(pid)
+            }
+        }
+        logger.notice("claude submit busy=\(busy, privacy: .public) sendButton=\(pressed, privacy: .public)")
+        // Sent (or queued) once the message box has emptied.
+        for _ in 0..<10 {
+            try? await Task.sleep(for: .milliseconds(150))
+            if await IslandAX.run({ promptText(prompt.value) })?.isEmpty == true { return .sent }
+        }
+        logger.notice("claude send not confirmed")
+        // Not sent: leave the box as it was (empty) rather than holding a stray reply.
+        _ = await IslandAX.run { AXUIElementSetAttributeValue(prompt.value, kAXValueAttribute as CFString, "" as CFString) }
+        return .failed
+    }
+
+    @IslandAXExecutor
+    private static func promptText(_ prompt: AXUIElement) -> String? {
+        (IslandAX.value(prompt, kAXValueAttribute, timeout: 0.5) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static let manualAccessibility = "AXManualAccessibility"
+
+    @IslandAXExecutor
+    fileprivate static func enableWebAccessibility(pid: pid_t) {
+        let app = AXUIElementCreateApplication(pid)
+        IslandAX.setMessagingTimeout(app, timeout: 0.5)
+        if (IslandAX.value(app, manualAccessibility, timeout: 0.5) as? Bool) == true { return }
+        AXUIElementSetAttributeValue(app, manualAccessibility as CFString, kCFBooleanTrue)
+    }
+
+    /// Reads the open chat's title, the message box, the Send button, whether Claude is working and
+    /// (when `sidebarTitle` is set) the sidebar entries for that chat: "<title>" or "<title> Running".
+    /// Reads structure only.
+    @IslandAXExecutor
+    fileprivate static func read(pid: pid_t, sidebarTitle: String?) -> Scan {
+        let app = AXUIElementCreateApplication(pid)
+        IslandAX.setMessagingTimeout(app, timeout: 0.5)
+        var scan = Scan()
+        guard let window = IslandAX.value(app, kAXFocusedWindowAttribute, timeout: 0.5) else { return scan }
+        var budget = 3000
+        func walk(_ element: AXUIElement, depth: Int) {
+            guard budget > 0, depth < 60 else { return }
+            budget -= 1
+            let role = IslandAX.value(element, kAXRoleAttribute, timeout: 0.5) as? String ?? ""
+            switch role {
+            case "AXWebArea" where scan.chatTitle.isEmpty:
+                // The outer web area has no title; the chat page inside it does.
+                scan.chatTitle = IslandAX.value(element, kAXTitleAttribute, timeout: 0.5) as? String ?? ""
+            case "AXTextArea":
+                if IslandAX.value(element, kAXDescriptionAttribute, timeout: 0.5) as? String == "Prompt" { scan.prompt = element }
+                return
+            case "AXButton":
+                let label = IslandAX.value(element, kAXDescriptionAttribute, timeout: 0.5) as? String ?? ""
+                if label == "Stop" { scan.busy = true }
+                if label == "Send" { scan.send = element }
+                if let sidebarTitle, let title = IslandAX.value(element, kAXTitleAttribute, timeout: 0.5) as? String,
+                   title.hasPrefix(sidebarTitle), entryTitle(element) == sidebarTitle {
+                    scan.sidebarEntries.append(element)
+                }
+                return
+            case "AXStaticText", "AXImage":
+                return
+            default:
+                break
+            }
+            for child in IslandAX.children(element, timeout: 0.5) ?? [] { walk(child, depth: depth + 1) }
+        }
+        walk(window as! AXUIElement, depth: 0)
+        return scan
+    }
+
+    /// A sidebar entry is a button around a label whose first text is the chat's title; status text
+    /// such as "Running" or "Forked from …" follows it. Links to a chat inside a transcript have no
+    /// such label, so they never count as its entry.
+    @IslandAXExecutor
+    private static func entryTitle(_ button: AXUIElement) -> String? {
+        guard let label = IslandAX.children(button, timeout: 0.5)?.first,
+              IslandAX.value(label, kAXRoleAttribute, timeout: 0.5) as? String == kAXGroupRole,
+              let text = IslandAX.children(label, timeout: 0.5)?.first,
+              IslandAX.value(text, kAXRoleAttribute, timeout: 0.5) as? String == kAXStaticTextRole else { return nil }
+        return IslandAX.value(text, kAXValueAttribute, timeout: 0.5) as? String
+    }
+}
+
+/// A Claude Code chat in the desktop app: its app-side id (for Claude's own chat link) and title.
+struct IslandClaudeChat: Equatable, Sendable {
+    let localID: String
+    let title: String
+    /// False when another open chat has the same title: the chat could not be told apart on screen.
+    var isUnique = true
+
+    var link: URL? {
+        var components = URLComponents(string: "claude://code/continue")
+        components?.queryItems = [URLQueryItem(name: "session", value: localID), URLQueryItem(name: "source", value: "desktop_action")]
+        return components?.url
+    }
+}
+
+/// Follows Claude Code's own session logs (`~/.claude/projects/<project>/<session>.jsonl`), which every
+/// session writes, terminal and desktop alike, so nothing needs setting up. macOS reports changes
+/// to those files (FSEvents); nothing is polled, and only the lines added since the last read are
+/// decoded. Claude's reply that ends a turn becomes a card.
+@MainActor
+final class IslandClaudeTurnWatcher {
+    struct Turn: Sendable {
+        let chat: IslandClaudeChat
+        let message: String
+    }
+
+    /// The folder the old Stop-hook route wrote to; removed so a leftover hook stops writing.
+    static var legacyDirectory: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/MacTools/ClaudeTurns", isDirectory: true)
+    }
+
+    static var logRoots: [URL] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return [".claude/projects", ".config/claude/projects"].map { home.appendingPathComponent($0, isDirectory: true) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    var onTurn: ((Turn) -> Void)?
+    private var stream: FSEventStreamRef?
+    private var reader: IslandClaudeTranscriptReader?
+    private let queue = DispatchQueue(label: "MacTools.IslandNotifications.ClaudeLogs", qos: .utility)
+
+    func start() {
+        guard stream == nil else { return }
+        try? FileManager.default.removeItem(at: Self.legacyDirectory)
+        let roots = Self.logRoots
+        guard !roots.isEmpty else { return }
+        let reader = IslandClaudeTranscriptReader(roots: roots) { [weak self] turn in
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.onTurn?(turn) }
+            }
+        }
+        guard let stream = Self.makeStream(paths: roots.map(\.path), reader: reader, queue: queue) else { return }
+        self.reader = reader
+        self.stream = stream
+    }
+
+    /// Built outside the main actor: FSEvents calls back on `queue`.
+    nonisolated private static func makeStream(paths: [String], reader: IslandClaudeTranscriptReader,
+                                               queue: DispatchQueue) -> FSEventStreamRef? {
+        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(reader).toOpaque(),
+                                           retain: nil, release: nil, copyDescription: nil)
+        let callback: FSEventStreamCallback = { _, info, _, eventPaths, _, _ in
+            guard let info else { return }
+            let reader = Unmanaged<IslandClaudeTranscriptReader>.fromOpaque(info).takeUnretainedValue()
+            let paths = (unsafeBitCast(eventPaths, to: NSArray.self) as? [String]) ?? []
+            reader.changed(paths)
+        }
+        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes
+                                             | kFSEventStreamCreateFlagNoDefer)
+        // 0.3 s coalesces Claude's bursts of writes into one read.
+        guard let stream = FSEventStreamCreate(kCFAllocatorDefault, callback, &context, paths as CFArray,
+                                               FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.3, flags) else { return nil }
+        FSEventStreamSetDispatchQueue(stream, queue)
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream); FSEventStreamRelease(stream)
+            return nil
+        }
+        return stream
+    }
+
+    func stop() {
+        if let stream {
+            FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream)
+            // Let any callback already queued finish before the reader goes.
+            queue.sync {}
+        }
+        stream = nil; reader = nil
+    }
+
+    isolated deinit { stop() }
+
+    /// The desktop chat that runs this Claude Code session (none for terminal sessions).
+    nonisolated static func desktopChat(forSession sessionID: String) -> IslandClaudeChat? {
+        let root = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Claude/claude-code-sessions", isDirectory: true)
+        guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { return nil }
+        var match: IslandClaudeChat?
+        var titles: [String] = []
+        for case let file as URL in enumerator where file.lastPathComponent.hasPrefix("local_") && file.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: file),
+                  let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  (info["isArchived"] as? Bool) != true,
+                  let localID = info["sessionId"] as? String else { continue }
+            let title = info["title"] as? String ?? "Claude"
+            titles.append(title)
+            if info["cliSessionId"] as? String == sessionID || info["lastAssistantCliSessionId"] as? String == sessionID {
+                match = IslandClaudeChat(localID: localID, title: title)
+            }
+        }
+        guard var chat = match else { return nil }
+        chat.isUnique = titles.filter { $0 == chat.title }.count == 1
+        return chat
+    }
+
+    /// The text of the last assistant entry in a Claude Code transcript (JSON lines), read from its tail.
+    nonisolated static func lastAssistantMessage(in path: String) -> String? {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        try? handle.seek(toOffset: size > 512_000 ? size - 512_000 : 0)
+        guard let data = try? handle.readToEnd(), let tail = String(data: data, encoding: .utf8) else { return nil }
+        for line in tail.split(separator: "\n").reversed() {
+            guard line.contains("\"assistant\""),
+                  let entry = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  entry["type"] as? String == "assistant",
+                  let message = entry["message"] as? [String: Any],
+                  let content = message["content"] as? [[String: Any]] else { continue }
+            let text = content.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined(separator: "\n")
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return text }
+        }
+        return nil
+    }
+
+    /// Plain text for the card: Markdown marks removed, links reduced to their text, and extremely
+    /// long messages cut (the card scrolls; the full message stays in Claude).
+    nonisolated static func cleaned(_ markdown: String) -> String {
+        var text = markdown
+        let replacements: [(String, String)] = [
+            (#"\[([^\]]+)\]\([^)]+\)"#, "$1"),
+            (#"(?m)^#{1,6}\s+"#, ""),
+            (#"(?m)^\s*[-*]\s+"#, "• "),
+            (#"\*\*|__|`"#, ""),
+            (#"\n{3,}"#, "\n\n"),
+        ]
+        for (pattern, template) in replacements {
+            text = text.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.count > 12000 ? String(text.prefix(12000)) + "…" : text
+    }
+}
+
+/// Reads the lines Claude Code appends to its session logs. Used only on the watcher's queue.
+final class IslandClaudeTranscriptReader: @unchecked Sendable {
+    /// Only this much of an existing log is read the first time it changes (once per session per launch).
+    private static let firstReadLimit: UInt64 = 1024 * 1024
+
+    private struct LogFile {
+        var offset: UInt64
+        /// Lines older than this were written before MacTools was watching: not new.
+        var notBefore: Date?
+    }
+
+    private let roots: [String]
+    private let deliver: @Sendable (IslandClaudeTurnWatcher.Turn) -> Void
+    private let started = Date()
+    private var files: [String: LogFile] = [:]
+    private let timestampFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    init(roots: [URL], deliver: @escaping @Sendable (IslandClaudeTurnWatcher.Turn) -> Void) {
+        self.roots = roots.map { $0.standardizedFileURL.path }
+        self.deliver = deliver
+    }
+
+    /// Called with the paths FSEvents reported.
+    func changed(_ paths: [String]) {
+        for path in Set(paths) where isSessionLog(path) { read(path) }
+    }
+
+    /// `<root>/<project>/<session>.jsonl` only: subagent logs live one folder deeper.
+    private func isSessionLog(_ path: String) -> Bool {
+        guard path.hasSuffix(".jsonl"), let root = roots.first(where: { path.hasPrefix($0 + "/") }) else { return false }
+        let parts = path.dropFirst(root.count + 1).split(separator: "/")
+        return parts.count == 2 && !parts[0].hasPrefix(".")
+    }
+
+    private func read(_ path: String) {
+        guard let handle = FileHandle(forReadingAtPath: path) else { files[path] = nil; return }
+        defer { try? handle.close() }
+        guard let size = try? handle.seekToEnd() else { return }
+        let firstSight = files[path] == nil
+        var file = files[path] ?? Self.firstSight(path, size: size, started: started)
+        if size < file.offset { file = LogFile(offset: 0, notBefore: nil) }
+        guard size > file.offset else { files[path] = file; return }
+        try? handle.seek(toOffset: file.offset)
+        guard let data = try? handle.read(upToCount: Int(size - file.offset)),
+              let lastNewline = data.lastIndex(of: 0x0A) else { files[path] = file; return }
+        // A line still being written stays for the next read.
+        let complete = data[data.startIndex...lastNewline]
+        var lines = complete.split(separator: 0x0A, omittingEmptySubsequences: true)
+        if firstSight, file.offset > 0, !lines.isEmpty { lines.removeFirst() } // cut mid-line
+        file.offset += UInt64(complete.count)
+        files[path] = file
+        let fallbackSession = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+        for line in lines { apply(line, path: path, fallbackSession: fallbackSession, notBefore: file.notBefore) }
+    }
+
+    private static func firstSight(_ path: String, size: UInt64, started: Date) -> LogFile {
+        let created = (try? FileManager.default.attributesOfItem(atPath: path)[.creationDate] as? Date) ?? .distantPast
+        // A log created while watching is read whole; an older one only from near its end, and only
+        // its lines written since MacTools started count.
+        if created >= started.addingTimeInterval(-2) { return LogFile(offset: 0, notBefore: nil) }
+        return LogFile(offset: size > firstReadLimit ? size - firstReadLimit : 0, notBefore: started)
+    }
+
+    /// Claude's reply that ends a turn (`stop_reason` end_turn and the like) becomes a card.
+    private func apply(_ line: Data.SubSequence, path: String, fallbackSession: String, notBefore: Date?) {
+        // Cheap test before decoding anything.
+        guard line.range(of: Data("\"type\":\"assistant\"".utf8)) != nil,
+              line.range(of: Data("\"stop_reason\":\"".utf8)) != nil,
+              let entry = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+              entry["type"] as? String == "assistant", entry["isSidechain"] as? Bool != true,
+              let message = entry["message"] as? [String: Any],
+              let stop = message["stop_reason"] as? String,
+              ["end_turn", "stop_sequence", "max_tokens", "refusal"].contains(stop) else { return }
+        if let notBefore {
+            let time = (entry["timestamp"] as? String).flatMap { timestampFormatter.date(from: $0) } ?? .distantPast
+            guard time >= notBefore else { return }
+        }
+        let session = entry["sessionId"] as? String ?? fallbackSession
+        let blocks = message["content"] as? [[String: Any]] ?? []
+        var text = blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined(separator: "\n")
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            text = IslandClaudeTurnWatcher.lastAssistantMessage(in: path) ?? ""
+        }
+        let cleaned = IslandClaudeTurnWatcher.cleaned(text)
+        // Only desktop chats get a card: a reply goes into the chat in the Claude app.
+        guard !cleaned.isEmpty, let chat = IslandClaudeTurnWatcher.desktopChat(forSession: session) else { return }
+        deliver(IslandClaudeTurnWatcher.Turn(chat: chat, message: cleaned))
     }
 }

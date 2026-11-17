@@ -50,12 +50,15 @@ struct IslandSplitGeometry {
     let expandedSize: CGSize
     /// Matches camera mode: one-line cards stay a pill, longer cards relax to the expanded radius.
     var staysPill = true
+    /// See `NotchMorphMetrics.pillAmount`.
+    var pillAmount: Double = 0
 
     func radius(for rect: CGRect, heightFraction: Double) -> CGFloat {
         let pill = min(rect.width, rect.height) / 2
         guard !staysPill else { return pill }
         let settle = NotchMorphModel.smoothstep(0.12, 1, heightFraction)
-        return min(NotchMorphMetrics.lerp(pill, NotchMorphMetrics.expandedCornerRadius, settle), pill)
+        let radius = min(NotchMorphMetrics.lerp(pill, NotchMorphMetrics.expandedCornerRadius, settle), pill)
+        return pillAmount > 0 ? NotchMorphMetrics.lerp(radius, pill, min(pillAmount, 1)) : radius
     }
 
     var windowFrame: CGRect {

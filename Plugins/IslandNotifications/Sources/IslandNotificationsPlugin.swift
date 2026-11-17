@@ -39,7 +39,21 @@ final class IslandNotificationsPlugin: MacToolsPlugin {
     }
 
     var panelItems: [PluginPanelItem] {
-        [.row(id: "enabled", initialPlacement: .featurePanel,
+        [.widget(id: "history", initialPlacement: .dashboard,
+                 descriptor: PluginPanelWidgetDescriptor(span: PluginPanelWidgetSpan(
+                     width: PluginPanelWidgetSpan.maximumWidth,
+                     height: controller.historySpan)!),
+                 state: PluginPanelWidgetState(subtitle: metadata.defaultDescription, isActive: false,
+                                               isEnabled: true, isAvailable: true, errorMessage: nil),
+                 content: { [controller, localization] _ in
+                     GeometryReader { proxy in
+                         IslandNotificationHistoryView(size: proxy.size, history: controller.history, localization: localization,
+                                                       onOpen: { controller.openHistory($0) },
+                                                       onClear: { controller.clearHistory($0) },
+                                                       onContentHeight: { controller.setHistoryContentHeight($0) })
+                     }
+                 }),
+         .row(id: "enabled", initialPlacement: .featurePanel,
               descriptor: PluginPanelRowDescriptor(controlStyle: .switch, menuActionBehavior: .keepPresented),
               state: PluginPanelRowState(subtitle: status, isOn: controller.enabled, isEnabled: true, isAvailable: true, detail: nil, errorMessage: nil),
               action: { [weak self] action in
@@ -57,6 +71,13 @@ final class IslandNotificationsPlugin: MacToolsPlugin {
             PluginSettingsSection(id: "notifications", title: localization.string("metadata.title", defaultValue: "灵动岛通知"), systemImage: "bell.badge.fill", rows: [
                 PluginSettingsRow(id: "enabled", title: localization.string("settings.enabled", defaultValue: "启用灵动岛通知"), description: status,
                                   systemImage: "bell.badge.fill", control: .toggle(isOn: controller.enabled)),
+                PluginSettingsRow(id: "previewLines", title: localization.string("settings.previewLines", defaultValue: "预览行数"),
+                                  description: localization.string("settings.previewLines.description", defaultValue: "展开前显示的消息行数。向下滚动卡片可查看全文。"),
+                                  systemImage: "text.alignleft",
+                                  control: .picker(selectionID: String(controller.previewLines),
+                                                   options: IslandNotificationPresenter.previewLineRange.map {
+                                                       PluginSettingsOption(id: String($0), title: $0.formatted(.number.locale(PluginRuntimeLocalization.locale)))
+                                                   }, style: .menu)),
             ]),
         ])
     }
@@ -84,7 +105,11 @@ final class IslandNotificationsPlugin: MacToolsPlugin {
     }
 
     func handleSettingsAction(_ action: PluginSettingsAction) {
-        if case let .setBoolean(id, value) = action, id == "enabled" { setEnabled(value) }
+        switch action {
+        case let .setBoolean(id, value) where id == "enabled": setEnabled(value)
+        case let .setSelection(id, option) where id == "previewLines": Int(option).map(controller.setPreviewLines)
+        default: break
+        }
     }
     func activate(context: PluginRuntimeContext) { controller.activate() }
     func deactivate(reason: PluginDeactivationReason) { controller.deactivate() }

@@ -31,13 +31,13 @@ final class IslandLiveActivityObserver {
 
     func refresh(anchor: CGRect) async -> IslandLiveActivityPlacement {
         guard let app = NSWorkspace.shared.runningApplications.first(where: Self.isMenuBarAgent) else {
-            Self.logger.notice("appFound=false decision=native reason=menubaragent-not-found")
+            Self.logger.debug("appFound=false decision=native reason=menubaragent-not-found")
             return .native
         }
-        Self.logger.notice("appFound=true pid=\(app.processIdentifier, privacy: .public)")
+        Self.logger.debug("appFound=true pid=\(app.processIdentifier, privacy: .public)")
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor) }),
               let desktopTop = NSScreen.screens.first?.frame.maxY else {
-            Self.logger.notice("decision=native reason=anchor-screen-not-found")
+            Self.logger.debug("decision=native reason=anchor-screen-not-found")
             return .native
         }
         let screenFrame = screen.frame
@@ -86,51 +86,51 @@ final class IslandLiveActivityObserver {
             @IslandAXExecutor func walk(_ element: AXUIElement, depth: Int) {
                 guard complete else { return }
                 guard budget > 0, depth < 16 else {
-                    Self.logger.notice("scanIncomplete reason=traversal-limit depth=\(depth, privacy: .public)")
+                    Self.logger.debug("scanIncomplete reason=traversal-limit depth=\(depth, privacy: .public)")
                     complete = false; return
                 }
                 budget -= 1
                 guard let role = value(element, kAXRoleAttribute) as? String else {
-                    Self.logger.notice("scanIncomplete reason=role-unreadable depth=\(depth, privacy: .public)")
+                    Self.logger.debug("scanIncomplete reason=role-unreadable depth=\(depth, privacy: .public)")
                     complete = false; return
                 }
                 // AXUnknown windows and missing structural subroles are valid wrappers.
                 let subrole = value(element, kAXSubroleAttribute) as? String ?? ""
                 if depth <= 1 || subrole == "AXLiveActivity" {
-                    Self.logger.notice("item depth=\(depth, privacy: .public) role=\(role, privacy: .public) subrole=\(subrole, privacy: .public)")
+                    Self.logger.debug("item depth=\(depth, privacy: .public) role=\(role, privacy: .public) subrole=\(subrole, privacy: .public)")
                 }
                 if subrole == "AXLiveActivity" {
                     if (value(element, "AXHidden") as? Bool) == true {
-                        Self.logger.notice("activity hidden=true")
+                        Self.logger.debug("activity hidden=true")
                         return
                     }
                     active.observed.append(element)
                     guard let point = IslandAX.position(element, timeout: Self.messagingTimeout),
                           let raw = value(element, kAXSizeAttribute), CFGetTypeID(raw) == AXValueGetTypeID() else {
-                        Self.logger.notice("activity frame=unreadable")
+                        Self.logger.debug("activity frame=unreadable")
                         frames.append(nil); return
                     }
                     let value = unsafeDowncast(raw, to: AXValue.self)
                     var size = CGSize.zero
                     guard AXValueGetType(value) == .cgSize, AXValueGetValue(value, .cgSize, &size) else {
-                        Self.logger.notice("activity frame=invalid-size")
+                        Self.logger.debug("activity frame=invalid-size")
                         frames.append(nil); return
                     }
                     frames.append(CGRect(origin: point, size: size))
-                    Self.logger.notice("activity AXFrame x=\(point.x, privacy: .public) y=\(point.y, privacy: .public) width=\(size.width, privacy: .public) height=\(size.height, privacy: .public)")
+                    Self.logger.debug("activity AXFrame x=\(point.x, privacy: .public) y=\(point.y, privacy: .public) width=\(size.width, privacy: .public) height=\(size.height, privacy: .public)")
                     return
                 }
                 visitChildren(element, depth: depth)
             }
             @IslandAXExecutor func visitChildren(_ element: AXUIElement, depth: Int) {
                 guard let children = IslandAX.children(element, timeout: Self.messagingTimeout) else {
-                    Self.logger.notice("scanIncomplete reason=children-unreadable depth=\(depth, privacy: .public)")
+                    Self.logger.debug("scanIncomplete reason=children-unreadable depth=\(depth, privacy: .public)")
                     complete = false; return
                 }
                 for child in children { walk(child, depth: depth + 1) }
             }
             if let windows = value(active.application, kAXWindowsAttribute) as? [AXUIElement] {
-                Self.logger.notice("windows=\(windows.count, privacy: .public) timeout=0.2")
+                Self.logger.debug("windows=\(windows.count, privacy: .public) timeout=0.2")
                 // Live Activities live only in MenuBarAgent's full-screen AXUnknown host window. Its other
                 // windows (e.g. an AXDialog of groups) are unrelated and may contain unreadable elements,
                 // which must not veto the decision.
@@ -139,10 +139,10 @@ final class IslandLiveActivityObserver {
                     walk(window, depth: 0)
                 }
             } else {
-                Self.logger.notice("scanIncomplete reason=windows-unreadable timeout=0.2")
+                Self.logger.debug("scanIncomplete reason=windows-unreadable timeout=0.2")
                 complete = false
             }
-            Self.logger.notice("activities=\(frames.count, privacy: .public) nodes=\(250 - budget, privacy: .public) complete=\(complete, privacy: .public)")
+            Self.logger.debug("activities=\(frames.count, privacy: .public) nodes=\(250 - budget, privacy: .public) complete=\(complete, privacy: .public)")
             if let observer = active.observer {
                 for element in active.observed {
                     for name in Self.notifications {
@@ -157,7 +157,7 @@ final class IslandLiveActivityObserver {
         // invalidates this result and prevents an unloaded observer reattaching.
         guard generation == currentGeneration else {
             await Self.remove(result.0)
-            Self.logger.notice("decision=native reason=observer-stopped-during-read")
+            Self.logger.debug("decision=native reason=observer-stopped-during-read")
             return .native
         }
         if session == nil {
@@ -170,11 +170,11 @@ final class IslandLiveActivityObserver {
             desktopTop: desktopTop, screen: screen, anchor: anchor)
         switch decision.placement {
         case .split(let frame):
-            Self.logger.notice("decision=split reason=\(decision.reason, privacy: .public) AppKitFrame x=\(frame.minX, privacy: .public) y=\(frame.minY, privacy: .public) width=\(frame.width, privacy: .public) height=\(frame.height, privacy: .public) primaryTop=\(desktopTop, privacy: .public)")
+            Self.logger.debug("decision=split reason=\(decision.reason, privacy: .public) AppKitFrame x=\(frame.minX, privacy: .public) y=\(frame.minY, privacy: .public) width=\(frame.width, privacy: .public) height=\(frame.height, privacy: .public) primaryTop=\(desktopTop, privacy: .public)")
         case .camera:
-            Self.logger.notice("decision=camera reason=\(decision.reason, privacy: .public)")
+            Self.logger.debug("decision=camera reason=\(decision.reason, privacy: .public)")
         case .native:
-            Self.logger.notice("decision=native reason=\(decision.reason, privacy: .public)")
+            Self.logger.debug("decision=native reason=\(decision.reason, privacy: .public)")
         }
         return decision.placement
     }
