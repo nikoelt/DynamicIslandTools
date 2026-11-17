@@ -875,6 +875,14 @@ final class IslandNotificationsController {
         return CGDisplayBounds(id.uint32Value).origin
     }
 
+    /// These features are built for the floating camera island of the MacBook Pro that came with
+    /// macOS 27: a short pill just below the top of the display. A classic notch (wide, reaching
+    /// the display edge) is not one, and neither is an earlier macOS; there the feature stays off.
+    static func isCameraIsland(_ anchor: CGRect) -> Bool {
+        ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0))
+            && anchor.width < anchor.height * 3
+    }
+
     private static func notchAnchor() -> CGRect? {
         for screen in NSScreen.screens {
             guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
@@ -884,7 +892,8 @@ final class IslandNotificationsController {
             let height = max(left.height, right.height)
             let width = screen.frame.width - left.width - right.width
             guard height > 0, width > 0 else { continue }
-            return CGRect(x: screen.frame.minX + left.width, y: screen.frame.maxY - height, width: width, height: height)
+            let anchor = CGRect(x: screen.frame.minX + left.width, y: screen.frame.maxY - height, width: width, height: height)
+            return isCameraIsland(anchor) ? anchor : nil
         }
         return nil
     }

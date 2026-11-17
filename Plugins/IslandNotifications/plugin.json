@@ -147,13 +147,13 @@
     "alternativePluginIDs": []
   },
   "requirements": {
-    "minimumMacOSVersion": "14.0",
+    "minimumMacOSVersion": "27.0",
     "architectures": [
       "arm64",
       "x86_64"
     ],
     "hardware": [
-      "Built-in notched display"
+      "MacBook Pro camera island"
     ],
     "applications": [],
     "executables": [],

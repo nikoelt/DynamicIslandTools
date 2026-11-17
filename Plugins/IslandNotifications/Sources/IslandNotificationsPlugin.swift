@@ -39,7 +39,12 @@ final class IslandNotificationsPlugin: MacToolsPlugin {
     }
 
     var panelItems: [PluginPanelItem] {
-        [.widget(id: "history", initialPlacement: .dashboard,
+        // The list only exists where the island does, so other Macs never get a Notifications panel.
+        (controller.hasDisplay ? [historyWidget] : []) + [enabledRow]
+    }
+
+    private var historyWidget: PluginPanelItem {
+        .widget(id: "history", initialPlacement: .dashboard,
                  descriptor: PluginPanelWidgetDescriptor(span: PluginPanelWidgetSpan(
                      width: PluginPanelWidgetSpan.maximumWidth,
                      height: controller.historySpan)!),
@@ -52,17 +57,20 @@ final class IslandNotificationsPlugin: MacToolsPlugin {
                                                        onClear: { controller.clearHistory($0) },
                                                        onContentHeight: { controller.setHistoryContentHeight($0) })
                      }
-                 }),
-         .row(id: "enabled", initialPlacement: .featurePanel,
+                 })
+    }
+
+    private var enabledRow: PluginPanelItem {
+        .row(id: "enabled", initialPlacement: .featurePanel,
               descriptor: PluginPanelRowDescriptor(controlStyle: .switch, menuActionBehavior: .keepPresented),
               state: PluginPanelRowState(subtitle: status, isOn: controller.enabled, isEnabled: true, isAvailable: true, detail: nil, errorMessage: nil),
               action: { [weak self] action in
                   if case let .setSwitch(value) = action { self?.setEnabled(value) }
-              })]
+              })
     }
 
     private var status: String {
-        if !controller.hasDisplay { return localization.string("status.noDisplay", defaultValue: "需要启用内建刘海屏幕") }
+        if !controller.hasDisplay { return localization.string("status.noDisplay", defaultValue: "需要配备摄像头岛的 MacBook Pro（macOS 27 或更高版本）") }
         return controller.enabled ? localization.string("status.enabled", defaultValue: "已开启") : localization.string("status.disabled", defaultValue: "已关闭")
     }
 
