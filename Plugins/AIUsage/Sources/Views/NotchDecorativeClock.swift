@@ -11,6 +11,7 @@ import QuartzCore
 /// 120 times a second on a ProMotion screen, and each of those frames
 /// composites the display again however small the change. The motion is slow
 /// and a few points tall, and looks the same at a quarter of that rate.
+@MainActor
 final class NotchDecorativeClock {
     /// The most steps a second. A display that cannot divide its refresh rate
     /// down to it steps a little less often.
@@ -45,10 +46,11 @@ final class NotchDecorativeClock {
         link = nil
     }
 
-    deinit { link?.invalidate() }
+    isolated deinit { link?.invalidate() }
 
     /// A display link retains its target. The clock is held weakly, so a
     /// discarded view releases it, and the link with it, even while it runs.
+    @MainActor
     private final class Target: NSObject {
         weak var clock: NotchDecorativeClock?
         init(clock: NotchDecorativeClock) { self.clock = clock }

@@ -335,6 +335,7 @@ struct NotchAgentHeatmap: View {
 /// monochrome image the app shows in the menu bar, or else the app's icon.
 /// None of that artwork ships with MacTools, so a Mac without the app
 /// keeps a symbol. Looked up once; the strip redraws every second.
+@MainActor
 enum AgentMarks {
     enum Mark {
         /// Drawn in the agent's color, like the symbol it replaces.

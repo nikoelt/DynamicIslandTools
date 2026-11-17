@@ -189,7 +189,7 @@ enum AgentCodexServer {
 }
 
 /// Codex's JSON-RPC protocol on the shared bounded CLI transport.
-final class AgentCodexConversation: AgentCLIConversation {
+final class AgentCodexConversation: AgentCLIConversation, @unchecked Sendable {
     private var lastID = 0
     init?(_ executable: URL, environment: [String: String], timeout: TimeInterval,
           cancellation: BoundedProcessCancellation? = nil) {

@@ -177,7 +177,8 @@ enum AgentClaudeServer {
     }
 
     /// A cancellable, short-lived CLI invocation; pause/disable closes it too.
-    final class Request {
+    /// Sendable: its state is guarded by `lock`.
+    final class Request: @unchecked Sendable {
         private let lock = NSLock()
         private var cancelled = false
         private var conversation: AgentCLIConversation?

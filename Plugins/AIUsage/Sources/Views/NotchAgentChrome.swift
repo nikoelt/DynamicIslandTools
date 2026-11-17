@@ -20,7 +20,7 @@ extension ShapeStyle where Self == Color {
 }
 
 private struct AgentOpenSettingsKey: EnvironmentKey {
-    static let defaultValue: () -> Void = {}
+    static var defaultValue: () -> Void { {} }
 }
 
 extension EnvironmentValues {

@@ -8,6 +8,7 @@ import Foundation
 
 /// The Codex account's banked resets for the AI page: read when their card
 /// shows, at most every few minutes, and used only when the person confirms.
+@MainActor
 final class AgentCodexResetService: ObservableObject {
     static let shared = AgentCodexResetService()
 
@@ -141,7 +142,7 @@ final class AgentCodexResetService: ObservableObject {
         AgentCodexServer.appIdentifiers.flatMap { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0) }
     }
 
-    private static func executable(apps: [URL], searchPath: String?) -> URL? {
+    nonisolated private static func executable(apps: [URL], searchPath: String?) -> URL? {
         AgentCodexServer.executable(apps: apps, home: FileManager.default.homeDirectoryForCurrentUser,
                                     searchPath: searchPath)
     }

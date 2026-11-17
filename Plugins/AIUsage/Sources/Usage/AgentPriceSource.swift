@@ -50,8 +50,9 @@ enum AgentPriceSource {
 }
 
 /// One bounded request without cookies or cache that follows no redirect off
-/// its own host.
-private final class AgentDownload: NSObject, URLSessionDataDelegate {
+/// its own host. Sendable by confinement: `data` and `status` change only on the
+/// session's serial delegate queue.
+private final class AgentDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let limit: Int
     private let host: String?
     private var data = Data()

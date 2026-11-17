@@ -34,7 +34,7 @@ final class NotchAgentAnimationView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    deinit {
+    isolated deinit {
         if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
     }
 
@@ -76,7 +76,8 @@ final class NotchAgentAnimationView: NSView {
         visibilityObserver = window.map { window in
             NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
                                                    object: window, queue: .main) { [weak self] _ in
-                self?.updateLayers()
+                // Delivered on the main queue.
+                MainActor.assumeIsolated { self?.updateLayers() }
             }
         }
         renderArtwork()

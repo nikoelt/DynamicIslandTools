@@ -19,7 +19,10 @@ import Network
 /// Reading happens on a private queue; the main thread and that queue hand
 /// work to each other asynchronously, except that a stop waits for progress
 /// to be saved. The queue never waits for the main thread.
-final class AgentUsageService: ObservableObject {
+///
+/// Sendable by confinement: reader state is touched only on `queue`, and published
+/// state only on the main thread, as the comments on each member say.
+final class AgentUsageService: ObservableObject, @unchecked Sendable {
     static let shared = AgentUsageService()
 
     @Published private(set) var snapshot = AgentUsageSnapshot()
@@ -51,7 +54,8 @@ final class AgentUsageService: ObservableObject {
     private let home = FileManager.default.homeDirectoryForCurrentUser
 
     /// Lets a stop end a first read that is still going on the queue.
-    private final class Cancellation {
+    /// Sendable: its one flag is guarded by `lock`.
+    private final class Cancellation: @unchecked Sendable {
         private let lock = NSLock()
         private var cancelled = false
         var isCancelled: Bool { lock.withLock { cancelled } }

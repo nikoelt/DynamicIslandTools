@@ -10,7 +10,9 @@ import Foundation
 /// that stalls costs the conversation's time at most. Blocks its caller:
 /// run it on a work queue of its own. One given a cancellation also ends
 /// as soon as that is cancelled, and is gone once `end()` returns.
-class AgentCLIConversation {
+/// Sendable because a cancellation may end it from another thread; the process
+/// and pipes it holds are safe to stop from any thread.
+class AgentCLIConversation: @unchecked Sendable {
     /// Far above any answer here; a server that writes more is not one.
     private static let maximumBuffer = 4 << 20
 

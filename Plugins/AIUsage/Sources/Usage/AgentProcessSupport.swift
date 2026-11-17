@@ -70,9 +70,9 @@ enum AgentLoginShell {
         process.terminationHandler = { _ in done.signal() }
         do { try process.run() } catch { return nil }
         // Read while the shell runs, so a chatty startup file cannot fill the pipe.
-        var data = Data()
+        let read = LoginShellOutput()
         let reader = DispatchQueue(label: "mactools.ai-usage.login-shell")
-        reader.async { data = output.fileHandleForReading.readDataToEndOfFile() }
+        reader.async { read.data = output.fileHandleForReading.readDataToEndOfFile() }
         if done.wait(timeout: .now() + timeout) == .timedOut {
             process.terminate()
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
@@ -82,9 +82,14 @@ enum AgentLoginShell {
         }
         reader.sync {}
         guard process.terminationStatus == 0,
-              let text = String(data: data, encoding: .utf8),
+              let text = String(data: read.data, encoding: .utf8),
               let range = text.range(of: marker, options: .backwards) else { return nil }
         let path = String(text[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
         return path.isEmpty ? nil : path
     }
+}
+
+/// What the login shell printed, filled on its reader queue and read after `reader.sync {}`.
+private final class LoginShellOutput: @unchecked Sendable {
+    var data = Data()
 }

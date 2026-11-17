@@ -178,7 +178,8 @@ struct AgentPriceList: Equatable {
 /// flat price instead, so the island presents them as API value.
 enum AgentPricing {
     private static let lock = NSLock()
-    private static var installed = AgentPriceList.empty
+    /// Guarded by `lock`.
+    nonisolated(unsafe) private static var installed = AgentPriceList.empty
 
     /// The list prices come from, safe to read from any thread.
     static var list: AgentPriceList { lock.withLock { installed } }
