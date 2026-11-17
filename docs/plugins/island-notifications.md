@@ -1,25 +1,51 @@
-# Dynamic Island Notifications (fork only)
+# Dynamic Island Notifications
 
-Enable the plugin's switch and grant Accessibility through the standard permission card. The switch defaults to off and remains local to this Mac. An active built-in display with a camera housing is required; external-only and closed-lid setups keep native banners.
+Shows macOS notifications as cards that grow out of the camera island on the MacBook Pro introduced with macOS 27, the way iPhone shows them from the Dynamic Island. The plugin is off by default and stays local to this Mac.
 
-The plugin observes newly created NotificationCenter AX groups, validates their containing window, and moves that window off-screen before presenting its own non-activating card. It never changes notification preferences, reads the notification database, or closes temporary banners. macOS still applies Focus, notification styles and preview privacy before creating a banner.
+## Requirements
 
-Temporary cards expire after five visible seconds, pausing on hover or while the MacTools hover panel is visible. Persistent cards wait for dismissal. Cards enter a FIFO queue, with a waiting count. Cards do not take keyboard focus from the front app. Click to invoke the native Show action; a known app is the fallback when the native element has expired. Hover to reveal the close button; persistent dismissal invokes Close only on the hidden alert. Accessibility exposes Open and Dismiss actions. Reduce Motion skips the springs, and each newly presented card announces once.
+- A MacBook Pro with the camera island and macOS 27 or later, with the built-in display active. On every other Mac, including notched ones, the plugin reports that it is unavailable and does nothing.
+- Accessibility, granted through the plugin's permission card. The plugin uses it to read banners and keep their window out of sight.
+- Full Disk Access is optional. It is used only to read Messages' own history, so that a reply goes to the exact conversation.
 
-The plugin resolves app identity only from explicit AX metadata matching an installed application. If macOS provides none, it displays title and body alone. Native temporary AX elements may expire before a hovered or queued card is clicked; an exact-item action is then unavailable, and app activation is possible only when identity was exposed.
+## How it works
 
-Disabling, deactivation, loss of the built-in screen, and normal app termination restore surviving hidden persistent windows to their original positions, using the built-in display’s normal origin when first encountering an already stranded window. Deactivation and normal termination complete restoration synchronously, with a 0.05-second timeout per AX operation. Forced termination cannot run cleanup. Recovery errors are logged without notification text. Unknown windows or failed structural reads are left untouched.
+The plugin watches Notification Centre's banner windows through Accessibility. When a banner appears, its window is moved off screen before it draws, and the plugin shows its own non-activating card in its place.
 
-The reusable spring model, surface geometry, path and mask view are in `Sources/PluginSupport/NotchMorphSurface.swift`. Only the host's header placement remains in `NotchMenuBarPanel.swift`. The plugin's `project.yml` adds the shared file to its core target; public PluginKit types are unchanged.
+Notification Centre stays the record. Every notification still goes into its history, and Focus, notification styles and preview privacy apply before a banner exists. The plugin never changes notification settings and never reads Notification Centre's database.
+
+Cards:
+
+- **Lifetime:** a temporary card stays for five seconds, paused while it is hovered, held open, being replied to, or under the MacTools hover panel. A persistent alert waits until it is dismissed.
+- **Several notifications:** one card shows at a time. A newer temporary notification replaces an idle card after one second; a held or busy card is never interrupted.
+- **Gestures:** swipe up to dismiss. Pull down to open the full message, or to hold a card that has nothing more to show. A click opens the exact item through the banner's own action, and Esc closes the card.
+- **Replies:** Messages cards reply to the conversation found in Messages' history, never to one matched by name. Claude cards follow Claude Code's session logs and type the reply into that chat, without bringing Claude forward.
+- **Live Activities:** with a compact system Live Activity showing, the card splits below it. With an expanded or unreadable activity, banners stay native.
+
+Notification text never leaves the Mac and is never written to disk. The logs record steps only.
+
+## Notifications list
+
+The list in the panel shows the notifications the island has shown since MacTools started, stacked by app. It lives in memory and is cleared when MacTools quits.
+
+Opening or clearing an entry acts on its row in Notification Centre, so the app opens the exact item. Notification Centre is opened through its own accessibility action on a short-lived background thread, its window is moved off screen as it appears, and the row is pressed. Notification Centre applies that move only after drawing its first frame, so on rare occasions a sliver of it shows at the screen edge for a few tens of milliseconds.
+
+If the row is gone, because the app withdrew it or it was cleared, Messages and Claude entries open their conversation or chat directly. Every other entry opens its app.
+
+## Recovery
+
+Turning the plugin off, unloading it and quitting normally put every hidden window back. A window left off screen by a forced quit is recovered the next time the plugin starts. Unknown windows, and windows that cannot be read completely, are left untouched.
 
 ## Manual acceptance
 
-Use a separately built fork without installing it over an existing app. No live AX test or permission grant is part of automated validation.
+Automated tests cover the queue, safety decisions, list grouping and description matching. The checks below need the hardware.
 
-- With the switch off, denied permission, or only external displays active, confirm native banners are unchanged and no card appears.
-- Enable on a notched MacBook. Test temporary banners, private previews, disabled Desktop notifications and Focus. Check for flashes/ghosts and retained Notification Centre history.
-- While typing in another app, hover a card and use its close button; confirm keyboard focus stays in that app. Hover a temporary card beyond five seconds; leave and confirm expiry resumes. Click a fresh card and verify the exact item opens; repeat after native AX expiry and check the documented fallback.
-- Test persistent alerts: close the island card, then confirm native dismissal. Disable, unload, quit normally, and close the lid with an alert queued/current; confirm surviving native alerts return on-screen.
-- Send several notifications, including repeated temporary banners after expiry. Confirm FIFO/count and no duplicate or skipped cards. Open the hover panel first, then send notifications; cards should wait. Open the hover panel while a card is visible; it should resume afterward without repeating the announcement.
-- Test NotificationCenter restart, sleep/wake, display changes, native history opening, and AX failures. No unrelated system window should move.
-- Check narrow/wide notches, light/dark appearance, long title/body, English/Chinese and runtime language changes. Verify Reduce Motion, VoiceOver actions, one announcement per card, and close-button hit testing.
+- With the switch off or Accessibility denied, confirm banners stay native and no card appears. Repeat with only an external display active.
+- Send temporary banners, banners with private previews, and banners under Focus. Check that nothing flashes or ghosts, and that Notification Centre history is complete.
+- While typing in another app, hover a card and close it, and confirm keyboard focus stays in that app.
+- Test the gestures. Click a fresh card and confirm the exact item opens.
+- Reply to a Messages card and a Claude card, and confirm the reply reaches the right conversation.
+- Send several notifications in a row, and send one while the hover panel is open.
+- Open and clear entries in the Notifications list, including one inside a stack.
+- Test a persistent alert, a Notification Centre restart, sleep and wake, display changes, and opening Notification Centre while a card is showing.
+- Check Reduce Motion, VoiceOver announcements and actions, long text, and another system language.

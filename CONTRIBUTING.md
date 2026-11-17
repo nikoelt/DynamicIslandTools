@@ -68,7 +68,7 @@ Stable plugin publication reuses one aggregate `Release` build for package signi
 
 Ordinary plugins do not need root `project.yml` edits. Put necessary build overrides in the plugin's own `project.yml`; app extensions such as Finder Sync must be embedded by the host.
 
-This fork includes the opt-in [Dynamic Island Notifications plugin](docs/plugins/island-notifications.md). It owns its notification window and compiles the shared notch morph surface without changing PluginKit ABI.
+The notch morph surface shared by the hover panel and the [Dynamic Island Notifications plugin](docs/plugins/island-notifications.md) lives in `Sources/PluginSupport/NotchMorphSurface.swift`. A plugin that draws its own island window compiles that file through its `project.yml`; PluginKit is unchanged.
 
 Voice state queries require host 2.2.0 or later. Declare only the state the query reads, preserve unavailable observations, and use native approval for private content; see [Voice Assistant](docs/plugins/voice-control.md).
 
