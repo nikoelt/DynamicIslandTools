@@ -98,6 +98,8 @@
 	<string>读取蓝牙外设电量，用于在设备电量组件中显示鼠标、键盘和耳机状态。</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>读取系统日历事件，用于在右键日历组件中显示当天日程。</string>
+	<key>NSContactsUsageDescription</key>
+	<string>查找发信人的联系人姓名，用于确认灵动岛通知中的回复发送给正确的人。</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>MacTools uses your microphone for voice conversations when you start the assistant.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>

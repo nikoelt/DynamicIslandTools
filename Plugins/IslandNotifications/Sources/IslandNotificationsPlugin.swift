@@ -82,6 +82,10 @@ final class IslandNotificationsPlugin: MacToolsPlugin {
             PluginSettingsSection(id: "notifications", title: localization.string("metadata.title", defaultValue: "灵动岛通知"), systemImage: "bell.badge.fill", rows: [
                 PluginSettingsRow(id: "enabled", title: localization.string("settings.enabled", defaultValue: "启用灵动岛通知"), description: status,
                                   systemImage: "bell.badge.fill", control: .toggle(isOn: controller.enabled)),
+                PluginSettingsRow(id: "messagesReplies", title: localization.string("settings.messagesReplies", defaultValue: "回复“信息”"),
+                                  description: localization.string("settings.messagesReplies.description",
+                                                                   defaultValue: "“信息”卡片显示回复栏。需要完全磁盘访问权限来读取“信息”的历史记录，并需要通讯录来确认发信人，以便回复只发给正确的人。"),
+                                  systemImage: "message", control: .toggle(isOn: controller.messagesReplies)),
                 PluginSettingsRow(id: "claudeCards", title: localization.string("settings.claudeCards", defaultValue: "Claude 对话卡片"),
                                   description: localization.string("settings.claudeCards.description",
                                                                    defaultValue: "Claude Code 对话在后台完成一轮时，MacTools 会发送一条通知，并显示为带回复栏的卡片。适用 MacTools 的通知设置、专注模式和预览设置。会读取这台 Mac 上 Claude Code 的会话记录。"),
@@ -122,6 +126,7 @@ final class IslandNotificationsPlugin: MacToolsPlugin {
     func handleSettingsAction(_ action: PluginSettingsAction) {
         switch action {
         case let .setBoolean(id, value) where id == "enabled": setEnabled(value)
+        case let .setBoolean(id, value) where id == "messagesReplies": controller.setMessagesReplies(value)
         case let .setBoolean(id, value) where id == "claudeCards": controller.setClaudeCards(value)
         case let .setSelection(id, option) where id == "previewLines": Int(option).map(controller.setPreviewLines)
         default: break

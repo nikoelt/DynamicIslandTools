@@ -245,10 +245,11 @@ final class IslandNotification: @unchecked Sendable {
     /// is tracked like any other; only what the card shows and where a reply goes differ.
     @MainActor var claudeChat: IslandClaudeChat?
     /// Claude chat cards and Messages banners get the inline reply field. Messages replies go only
-    /// to the exact conversation id from Messages' history, so they need that history to be readable
-    /// and a confirmed arrival to match it against.
+    /// to the exact conversation id from Messages' history, so they need that history to be readable,
+    /// a confirmed arrival to match it against, and a sender that can be checked against the title.
     @MainActor var canReply: Bool {
-        claudeChat != nil || (bundleIdentifier == "com.apple.MobileSMS" && arrivalConfirmed && IslandMessagesChat.isAvailable)
+        claudeChat != nil || (bundleIdentifier == "com.apple.MobileSMS" && arrivalConfirmed
+                              && IslandMessagesSender.canVerify(title: title) && IslandMessagesChat.isAvailable)
     }
 
     /// A banner with a third line has a subtitle between the title and the message: for a group
@@ -689,7 +690,7 @@ enum IslandClaudeReply {
     }
 
     @MainActor
-    static func send(_ text: String, to card: IslandClaudeChat) async -> IslandReplyOutcome {
+    static func send(_ text: String, to card: IslandClaudeChat, stillWanted: @MainActor () -> Bool = { true }) async -> IslandReplyOutcome {
         // The card's chat as Claude records it now: a chat opened or renamed since the card arrived
         // may share its title, and the title is all the window shows.
         let localID = card.localID
@@ -704,7 +705,7 @@ enum IslandClaudeReply {
         // Electron exposes its page only while asked to. It stays on afterwards: switching it off
         // makes every later reply wait about two seconds while Claude rebuilds its page.
         await IslandAX.run { enableWebAccessibility(pid: pid) }
-        return await deliver(text, pid: pid, chat: chat)
+        return await deliver(text, pid: pid, chat: chat, stillWanted: stillWanted)
     }
 
     /// The page title is exactly "<chat title> - Claude Code" (so "Foo" never matches "Foo bar").
@@ -713,7 +714,8 @@ enum IslandClaudeReply {
     }
 
     @MainActor
-    private static func deliver(_ text: String, pid: pid_t, chat: IslandClaudeChat) async -> IslandReplyOutcome {
+    private static func deliver(_ text: String, pid: pid_t, chat: IslandClaudeChat,
+                                stillWanted: @MainActor () -> Bool) async -> IslandReplyOutcome {
         let title = chat.title
         // Right after accessibility is switched on, Claude needs a moment to expose its page.
         var scan = IslandClaudeReply.Scan()
@@ -734,6 +736,7 @@ enum IslandClaudeReply {
                 logger.notice("claude chat not in the sidebar")
                 return .failed
             }
+            guard stillWanted() else { return .failed }
             _ = await IslandAX.run { AXUIElementPerformAction(entry.value, kAXPressAction as CFString) == .success }
             // Wait until the chat has opened and stayed open for two checks in a row.
             var matches = 0
@@ -756,6 +759,7 @@ enum IslandClaudeReply {
         guard existing.isEmpty else { logger.notice("claude chat has an unsent draft"); return .claudeDraft }
         // Still that chat, and still the only one with its title, just before the text goes in.
         guard await stillTarget(chat, pid: pid) else { return .ambiguousChat }
+        guard stillWanted() else { return .failed }
         let filled = await IslandAX.run { () -> Bool in
             guard AXUIElementSetAttributeValue(prompt.value, kAXValueAttribute as CFString, text as CFString) == .success else { return false }
             return AXUIElementSetAttributeValue(prompt.value, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
@@ -768,6 +772,10 @@ enum IslandClaudeReply {
         let final = await IslandAX.run { read(pid: pid, sidebarTitle: nil) }
         guard isShowing(title, in: final.chatTitle) else {
             logger.notice("claude chat changed before sending")
+            await takeBack(text, from: prompt)
+            return .failed
+        }
+        guard stillWanted() else {
             await takeBack(text, from: prompt)
             return .failed
         }

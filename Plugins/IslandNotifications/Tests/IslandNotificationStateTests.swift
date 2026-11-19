@@ -217,6 +217,23 @@ final class IslandNotificationStateTests: XCTestCase {
         XCTAssertTrue(IslandMessagesChat.BannerText(body: "Look at this", isGroup: false).matches("\u{FFFC}Look at this"))
     }
 
+    func testOnlyTheSenderTheBannerNamesCounts() {
+        let contacts: (String) -> Set<String> = { handle in
+            ["+61400000001": ["Alice Smith", "Alice"], "+61400000002": ["Bob Jones", "Bob"]][handle] ?? []
+        }
+        // Alice's banner: Bob's identical "OK" is from someone else.
+        XCTAssertTrue(IslandMessagesSender.matches(title: "Alice", handle: "+61400000001", contactNames: contacts))
+        XCTAssertFalse(IslandMessagesSender.matches(title: "Alice", handle: "+61400000002", contactNames: contacts))
+        // Someone not in Contacts: the title is their number or address, in any written form.
+        XCTAssertTrue(IslandMessagesSender.matches(title: "+61 412 345 678", handle: "+61412345678", contactNames: contacts))
+        XCTAssertTrue(IslandMessagesSender.matches(title: "0412 345 678", handle: "+61412345678", contactNames: contacts))
+        XCTAssertFalse(IslandMessagesSender.matches(title: "0412 999 000", handle: "+61412345678", contactNames: contacts))
+        XCTAssertTrue(IslandMessagesSender.matches(title: "Sam@Example.com", handle: "sam@example.com", contactNames: contacts))
+        // A name can't be checked without Contacts; a number or address can.
+        XCTAssertTrue(IslandMessagesSender.isHandle("+61 412 345 678"))
+        XCTAssertFalse(IslandMessagesSender.isHandle("Alice"))
+    }
+
     func testUntilTheHistoryHasSettledOnlyMessagesFromAroundTheArrivalCount() {
         let arrival = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let window = IslandMessagesChat.dateWindow(around: arrival, recentOnly: true)
@@ -240,8 +257,9 @@ final class IslandNotificationStateTests: XCTestCase {
     @MainActor
     func testAnAlertAdoptedFromBeforeMacToolsSawItHasNoMessagesReply() {
         let element = AXUIElementCreateApplication(getpid())
+        // A sender not in Contacts: the banner's title is their number, which needs no Contacts to check.
         let notification = IslandNotification(element: element, window: element, originalPosition: .zero, style: .persistent,
-                                              title: "Alice", body: "See you there", identityHints: [])
+                                              title: "+61 412 345 678", body: "See you there", identityHints: [])
         notification.appURL = URL(fileURLWithPath: "/System/Applications/Messages.app")
         XCTAssertEqual(notification.canReply, IslandMessagesChat.isAvailable)
         notification.arrivalConfirmed = false

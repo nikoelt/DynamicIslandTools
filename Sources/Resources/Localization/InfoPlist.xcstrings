@@ -386,6 +386,83 @@
         }
       }
     },
+    "NSContactsUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يبحث MacTools عن اسم جهة اتصال المرسل للتأكد من وصول الرد من إشعار Dynamic Island إلى الشخص الصحيح."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacTools sucht den Kontaktnamen des Absenders, damit eine Antwort aus einer Dynamic-Island-Mitteilung an die richtige Person geht."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacTools looks up a sender’s contact name to make sure a reply from a Dynamic Island notification goes to the right person."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacTools busca el nombre de contacto del remitente para que una respuesta desde una notificación de la Dynamic Island llegue a la persona correcta."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacTools recherche le nom du contact de l’expéditeur pour qu’une réponse depuis une notification de la Dynamic Island parvienne à la bonne personne."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacTools は送信者の連絡先名を調べ、Dynamic Island の通知からの返信が正しい相手に届くようにします。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacTools는 보낸 사람의 연락처 이름을 확인하여 Dynamic Island 알림에서 보낸 답장이 올바른 사람에게 전달되도록 합니다."
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O MacTools procura o nome do contato do remetente para que uma resposta a partir de uma notificação da Dynamic Island chegue à pessoa certa."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacTools ищет имя отправителя в Контактах, чтобы ответ из уведомления в Dynamic Island ушёл нужному человеку."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacTools, Dynamic Island bildiriminden gönderilen bir yanıtın doğru kişiye gitmesi için gönderenin kişi adını arar."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查找发信人的联系人姓名，用于确认灵动岛通知中的回复发送给正确的人。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查找寄件人的聯絡人姓名，用於確認靈動島通知中的回覆傳送給正確的人。"
+          }
+        }
+      }
+    },
     "NSMicrophoneUsageDescription": {
       "extractionState": "manual",
       "localizations": {

@@ -41,6 +41,8 @@ final class IslandNotificationsController {
     private var currentShownAt: TimeInterval = 0
     private var replaceWork: DispatchWorkItem?
     private var lastRescan: TimeInterval = 0
+    /// The reply being sent; cancelled when the plugin stops, so nothing is sent after that.
+    private var replyTask: Task<Void, Never>?
     /// Every banner already turned into a card. macOS keeps a banner in its (hidden) window for a
     /// while after the card is gone; re-reading the window must not show it again.
     private var seen: [IslandNotification] = []
@@ -75,6 +77,7 @@ final class IslandNotificationsController {
         self.localization = localization
         enabled = storage.bool(forKey: "enabled")
         claudeCards = storage.bool(forKey: "claudeCards")
+        messagesReplies = storage.bool(forKey: "messagesReplies")
         presenter = IslandNotificationPresenter(localization: localization)
         let lines = storage.integer(forKey: "previewLines")
         if IslandNotificationPresenter.previewLineRange.contains(lines) { presenter.previewLines = lines }
@@ -131,6 +134,16 @@ final class IslandNotificationsController {
     /// Off by default: reading Claude Code's session logs is its own choice.
     private(set) var claudeCards = false
     private var claudePosts = IslandClaudePosts()
+
+    /// Off by default: replying needs Messages' history (Full Disk Access) and Contacts, which is asked
+    /// for only when this is switched on.
+    private(set) var messagesReplies = false
+
+    func setMessagesReplies(_ value: Bool) {
+        messagesReplies = value; storage.set(value, forKey: "messagesReplies")
+        if value { IslandMessagesSender.requestContactsIfNeeded() }
+        onStateChange?()
+    }
 
     func setClaudeCards(_ value: Bool) {
         claudeCards = value; storage.set(value, forKey: "claudeCards")
@@ -258,6 +271,7 @@ final class IslandNotificationsController {
 
     private func stop() {
         generation += 1; ready = false; receiving.removeAll(); pending.removeAll(); adopting.removeAll()
+        replyTask?.cancel(); replyTask = nil
         replaceWork?.cancel(); replaceWork = nil
         observer.stop()
         claudeTurns.stop()
@@ -681,7 +695,7 @@ final class IslandNotificationsController {
         if case .split(let frame) = placement { activity = frame } else { activity = nil }
         currentShownAt = ProcessInfo.processInfo.systemUptime
         presenter.present(notification, anchor: anchor, activity: activity, waiting: 0,
-                          replyable: notification.canReply,
+                          replyable: notification.canReply && (notification.claudeChat != nil || messagesReplies),
                           onOpen: { [weak self] in self?.openCurrent() },
                           onClose: { [weak self] in self?.finishCurrent(dismissNative: true, reason: "closed") })
     }
@@ -735,11 +749,15 @@ final class IslandNotificationsController {
         presenter.setReplySending()
         updateLifetime()
         let generation = generation
-        Task {
+        // Checked before every step that sends or acts on another app: the plugin may have stopped.
+        let stillWanted: @MainActor () -> Bool = { [weak self] in
+            self?.generation == generation && !Task.isCancelled
+        }
+        replyTask = Task {
             let outcome = if let chat = notification.claudeChat {
-                await IslandClaudeReply.send(text, to: chat)
+                await IslandClaudeReply.send(text, to: chat, stillWanted: stillWanted)
             } else {
-                await Self.replyInMessages(text, to: notification)
+                await Self.replyInMessages(text, to: notification, stillWanted: stillWanted)
             }
             guard self.generation == generation, queue.current === notification, !closing else { return }
             logger.notice("reply outcome=\(String(describing: outcome), privacy: .public)")
@@ -774,16 +792,16 @@ final class IslandNotificationsController {
     /// own message has surely been written (`settledAfter`), only messages from around its arrival
     /// count; after that the whole window, where a second conversation with the same text makes the
     /// match ambiguous. Only a banner whose arrival MacTools saw is looked up at all.
-    private static func messagesConversation(body: String, lineCount: Int, arrivedAt arrival: Date) async -> IslandMessagesChat.Lookup {
+    private static func messagesConversation(title: String, body: String, lineCount: Int, arrivedAt arrival: Date) async -> IslandMessagesChat.Lookup {
         let isGroup = lineCount > 2
         var lookup = IslandMessagesChat.Lookup.notFound
         var attempts = 0
         repeat {
             let settled = Date().timeIntervalSince(arrival) >= IslandMessagesChat.settledAfter
             lookup = await Task.detached(priority: .userInitiated) {
-                IslandMessagesChat.resolve(body: body, isGroupBanner: isGroup, arrivedAt: arrival, recentOnly: !settled)
+                IslandMessagesChat.resolve(title: title, body: body, isGroupBanner: isGroup, arrivedAt: arrival, recentOnly: !settled)
             }.value
-            guard lookup == .notFound else { break }
+            guard lookup == .notFound, !Task.isCancelled else { break }
             if settled, attempts >= 3 { break }
             attempts += 1
             try? await Task.sleep(for: .milliseconds(500))
@@ -795,14 +813,16 @@ final class IslandNotificationsController {
     private static func conversation(for notification: IslandNotification) async -> IslandMessagesChat.Lookup {
         guard notification.arrivalConfirmed else { return .notFound }
         if let chat = notification.messagesChat { return .found(chat) }
-        let lookup = await messagesConversation(body: notification.body, lineCount: notification.lineCount,
-                                                arrivedAt: notification.arrivalDate)
+        let lookup = await messagesConversation(title: notification.title, body: notification.body,
+                                                lineCount: notification.lineCount, arrivedAt: notification.arrivalDate)
         if case .found(let chat) = lookup { notification.messagesChat = chat }
         return lookup
     }
 
-    private static func replyInMessages(_ text: String, to notification: IslandNotification) async -> IslandReplyOutcome {
+    private static func replyInMessages(_ text: String, to notification: IslandNotification,
+                                        stillWanted: @MainActor () -> Bool) async -> IslandReplyOutcome {
         guard case .found(let chat) = await conversation(for: notification) else { return .noConversation }
+        guard stillWanted() else { return .failed }
         return await IslandMessagesReply.send(text, toChat: chat)
     }
 
@@ -945,7 +965,8 @@ final class IslandNotificationsController {
             // Gone from Notification Centre (the app withdrew it, or it was cleared there).
             // An entry adopted from before MacTools saw it opens Messages itself.
             if !opened, entry.bundleIdentifier == "com.apple.MobileSMS", entry.arrivalConfirmed,
-               case .found(let chat) = await Self.messagesConversation(body: entry.body, lineCount: entry.lineCount, arrivedAt: entry.date),
+               case .found(let chat) = await Self.messagesConversation(title: entry.title, body: entry.body,
+                                                                      lineCount: entry.lineCount, arrivedAt: entry.date),
                let url = chat.openURL {
                 opened = NSWorkspace.shared.open(url)
             }

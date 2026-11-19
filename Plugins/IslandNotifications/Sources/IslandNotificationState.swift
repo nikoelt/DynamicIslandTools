@@ -257,16 +257,19 @@ enum IslandMessagesChat {
 
     /// `bannerLines`: the banner's text lines after its title. A group banner (three lines) must lead
     /// to a group conversation and a one-to-one banner to a one-to-one conversation.
-    static func resolve(body: String, isGroupBanner: Bool, arrivedAt arrival: Date, recentOnly: Bool = false) -> Lookup {
+    /// `title` names the sender; only messages from that sender count (see IslandMessagesSender).
+    static func resolve(title: String, body: String, isGroupBanner: Bool, arrivedAt arrival: Date, recentOnly: Bool = false,
+                        isSender: (String, String) -> Bool = { IslandMessagesSender.matches(title: $0, handle: $1) }) -> Lookup {
         guard let db = open() else { return .unavailable }
         defer { sqlite3_close(db) }
         let banner = BannerText(body: body, isGroup: isGroupBanner)
         guard !banner.whole.isEmpty else { return .notFound }
         let window = dateWindow(around: arrival, recentOnly: recentOnly)
         let sql = """
-        SELECT c.guid, m.text, m.attributedBody, c.group_id, m.message_summary_info FROM message m
+        SELECT c.guid, m.text, m.attributedBody, c.group_id, m.message_summary_info, h.id FROM message m
         JOIN chat_message_join j ON j.message_id = m.ROWID
         JOIN chat c ON c.ROWID = j.chat_id
+        LEFT JOIN handle h ON h.ROWID = m.handle_id
         WHERE m.is_from_me = 0 AND m.date >= ?1 AND m.date <= ?2
         ORDER BY m.date DESC LIMIT 200
         """
@@ -276,6 +279,7 @@ enum IslandMessagesChat {
         sqlite3_bind_int64(statement, 1, window.lowerBound)
         sqlite3_bind_int64(statement, 2, window.upperBound)
         var rows = 0
+        var otherSenders = 0
         var chats = Set<String>()
         var groupIDs: [String: String] = [:]
         while sqlite3_step(statement) == SQLITE_ROW {
@@ -291,6 +295,9 @@ enum IslandMessagesChat {
                 versions += editedVersions(Data(bytes: blob, count: Int(sqlite3_column_bytes(statement, 4))))
             }
             guard versions.contains(where: { banner.matches($0) }) else { continue }
+            // The same words from someone else are not this banner's message.
+            let sender = sqlite3_column_text(statement, 5).map { String(cString: $0) } ?? ""
+            guard isSender(title, sender) else { otherSenders += 1; continue }
             chats.insert(guid)
             if let groupID = sqlite3_column_text(statement, 3).map({ String(cString: $0) }), !groupID.isEmpty {
                 groupIDs[guid] = groupID
@@ -298,7 +305,7 @@ enum IslandMessagesChat {
         }
         // Copies of one conversation on different services share the identifier after the service.
         let conversations = Set(chats.compactMap(conversation(fromGUID:)).map { "\($0.isGroup ? "+" : "-");\($0.identifier)" })
-        logger.notice("lookup rows=\(rows, privacy: .public) matchingChats=\(chats.count, privacy: .public) conversations=\(conversations.count, privacy: .public) groupBanner=\(isGroupBanner, privacy: .public)")
+        logger.notice("lookup rows=\(rows, privacy: .public) otherSenders=\(otherSenders, privacy: .public) matchingChats=\(chats.count, privacy: .public) conversations=\(conversations.count, privacy: .public) groupBanner=\(isGroupBanner, privacy: .public)")
         guard conversations.count == 1, let guid = chats.first, var found = conversation(fromGUID: guid) else { return .notFound }
         found.groupID = chats.lazy.compactMap { groupIDs[$0] }.first
         guard found.isGroup == isGroupBanner else {
