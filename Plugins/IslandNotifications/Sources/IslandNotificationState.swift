@@ -93,7 +93,7 @@ struct IslandNotificationLifetime {
 /// How an inline reply ended (Messages or Claude).
 enum IslandReplyOutcome: Equatable, Sendable {
     case sent
-    /// Messages: no conversation, or more than one, matches the banner title.
+    /// Messages: the banner's conversation wasn't found, or Messages has no such chat.
     case noConversation
     /// MacTools is not allowed to control Messages (Privacy & Security > Automation).
     case notAuthorized
@@ -104,8 +104,8 @@ enum IslandReplyOutcome: Equatable, Sendable {
     case failed
 }
 
-/// Sends an inline reply through Messages' scripting interface, to the exact conversation found
-/// in Messages' history (`IslandMessagesChat`). Nothing is ever matched by name.
+/// Sends an inline reply through Messages' scripting interface, to the exact conversation macOS's
+/// record of the notification names (`IslandMessagesChat`). Nothing is ever matched by name.
 enum IslandMessagesReply {
     /// The reply and the conversation travel as script arguments, never as script source.
     /// Every service's copy of one conversation (iMessage, SMS, RCS, any) has an id ending with the
@@ -175,49 +175,57 @@ enum IslandMessagesReply {
     }
 }
 
-/// Finds the exact Messages conversation a banner belongs to, from Messages' own history
-/// (`~/Library/Messages/chat.db`, read-only; needs Full Disk Access for MacTools). The banner's
-/// message text is matched against messages received in the last few minutes, and only a single
-/// matching conversation counts. Nothing is stored and nothing but the conversation id leaves here.
+/// Finds the exact Messages conversation a banner belongs to, from macOS's own record of the
+/// notification (`~/Library/Group Containers/group.com.apple.usernoted/db2/db`, read-only; needs
+/// Full Disk Access for MacTools). Messages posts each notification with its conversation as the
+/// thread ("any;-;+61400000000", "any;+;chat123456789") and the link it opens when clicked. The banner
+/// shows only text, so its record is the one Messages delivered as the banner arrived with the same
+/// title, group name and message, and every such record must name the same conversation. Nothing is
+/// stored and nothing but the conversation leaves here.
 enum IslandMessagesChat {
     struct Conversation: Equatable, Sendable {
         /// The part after the service: the person's number or address, or "chat123456789" for a group.
         let identifier: String
         let isGroup: Bool
-        /// A group's id for Messages' open link.
-        var groupID: String?
-
-        /// Opens this conversation in Messages.
-        var openURL: URL? {
-            var components = URLComponents()
-            if isGroup {
-                guard let groupID else { return nil }
-                components.scheme = "sms"
-                components.host = "open"
-                components.queryItems = [URLQueryItem(name: "groupid", value: groupID)]
-            } else {
-                components.scheme = identifier.contains("@") ? "imessage" : "sms"
-                components.path = identifier
-            }
-            return components.url
-        }
+        /// The link Messages itself opens for this notification.
+        var openURL: URL?
     }
 
     enum Lookup: Equatable, Sendable {
         case found(Conversation)
-        /// No conversation, or more than one, matches.
+        /// No record, or records naming different conversations, match the banner.
         case notFound
-        /// Messages' history can't be read (no Full Disk Access).
+        /// The notification records can't be read (no Full Disk Access).
         case unavailable
+    }
+
+    /// What Messages posted, as macOS keeps it.
+    struct Record: Equatable, Sendable {
+        /// The sender, as the banner's title shows them.
+        var title: String
+        /// A group conversation's name.
+        var subtitle: String?
+        var body: String
+        /// The conversation: "<service>;-;<number or address>" or "<service>;+;chat…".
+        var thread: String
+        var link: String?
+        /// The notification's own identifier (Messages uses the message's).
+        var identifier: String?
     }
 
     private static let logger = Logger(subsystem: "MacTools.IslandNotifications", category: "messages")
 
+    /// macOS writes a notification's record about 5 s after its banner: read it then, and once more.
+    static let readAfter: [TimeInterval] = [7, 10]
+    /// A record counts for a banner delivered this close to it (seconds).
+    static let deliveryWindow: TimeInterval = 5
+
     private static var databasePath: String {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Messages/chat.db").path
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Group Containers/group.com.apple.usernoted/db2/db").path
     }
 
-    /// True when Messages' history can be read (Full Disk Access granted).
+    /// True when the notification records can be read (Full Disk Access granted).
     static var isAvailable: Bool {
         guard let db = open() else { return false }
         sqlite3_close(db)
@@ -232,87 +240,79 @@ enum IslandMessagesChat {
         }
         sqlite3_busy_timeout(db, 500)
         // Opening succeeds lazily; a query proves access.
-        guard sqlite3_exec(db, "SELECT 1 FROM chat LIMIT 1", nil, nil, nil) == SQLITE_OK else {
+        guard sqlite3_exec(db, "SELECT 1 FROM record LIMIT 1", nil, nil, nil) == SQLITE_OK else {
             sqlite3_close(db)
             return nil
         }
         return db
     }
 
-    /// The messages a banner can be about: received up to five minutes before it arrived, or within
-    /// half a minute after (Messages writes its history a few seconds late). Fixed to the arrival, so
-    /// a card held open never comes to match a later message with the same text from someone else.
-    /// `recentOnly`: only messages from the half minute around the arrival. Until the banner's own
-    /// message has had time to reach the history, an older one with the same text from someone else
-    /// could be the only match, so only these count then (see `settledAfter`).
-    /// Message dates are nanoseconds since 2001.
-    static func dateWindow(around arrival: Date, recentOnly: Bool = false) -> ClosedRange<Int64> {
-        let seconds = arrival.timeIntervalSinceReferenceDate
-        return Int64((seconds - (recentOnly ? 30 : 300)) * 1_000_000_000)...Int64((seconds + 30) * 1_000_000_000)
-    }
-
-    /// Seconds after the banner by which Messages has written its message to the history: from then
-    /// the whole window is searched, and a single matching conversation is the banner's.
-    static let settledAfter: TimeInterval = 15
-
-    /// `bannerLines`: the banner's text lines after its title. A group banner (three lines) must lead
-    /// to a group conversation and a one-to-one banner to a one-to-one conversation.
-    /// `title` names the sender; only messages from that sender count (see IslandMessagesSender).
-    static func resolve(title: String, body: String, isGroupBanner: Bool, arrivedAt arrival: Date, recentOnly: Bool = false,
-                        isSender: (String, String) -> Bool = { IslandMessagesSender.matches(title: $0, handle: $1) }) -> Lookup {
+    /// The conversation of the Messages banner with this title and body (the body's first line is a
+    /// group's name), delivered at `arrival`. `hints`: the banner's own accessibility strings, only
+    /// to log whether one of them is the notification's identifier.
+    static func resolve(title: String, body: String, arrivedAt arrival: Date, hints: [String] = []) -> Lookup {
         guard let db = open() else { return .unavailable }
         defer { sqlite3_close(db) }
-        let banner = BannerText(body: body, isGroup: isGroupBanner)
-        guard !banner.whole.isEmpty else { return .notFound }
-        let window = dateWindow(around: arrival, recentOnly: recentOnly)
         let sql = """
-        SELECT c.guid, m.text, m.attributedBody, c.group_id, m.message_summary_info, h.id FROM message m
-        JOIN chat_message_join j ON j.message_id = m.ROWID
-        JOIN chat c ON c.ROWID = j.chat_id
-        LEFT JOIN handle h ON h.ROWID = m.handle_id
-        WHERE m.is_from_me = 0 AND m.date >= ?1 AND m.date <= ?2
-        ORDER BY m.date DESC LIMIT 200
+        SELECT r.data FROM record r JOIN app a ON a.app_id = r.app_id
+        WHERE lower(a.identifier) = 'com.apple.mobilesms' AND r.delivered_date >= ?1 AND r.delivered_date <= ?2
         """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return .notFound }
         defer { sqlite3_finalize(statement) }
-        sqlite3_bind_int64(statement, 1, window.lowerBound)
-        sqlite3_bind_int64(statement, 2, window.upperBound)
-        var rows = 0
-        var otherSenders = 0
-        var chats = Set<String>()
-        var groupIDs: [String: String] = [:]
+        let seconds = arrival.timeIntervalSinceReferenceDate
+        sqlite3_bind_double(statement, 1, seconds - deliveryWindow)
+        sqlite3_bind_double(statement, 2, seconds + deliveryWindow)
+        var records: [Record] = []
         while sqlite3_step(statement) == SQLITE_ROW {
-            rows += 1
-            guard let guid = sqlite3_column_text(statement, 0).map({ String(cString: $0) }) else { continue }
-            var text = sqlite3_column_text(statement, 1).map { String(cString: $0) }
-            if text == nil, let blob = sqlite3_column_blob(statement, 2) {
-                text = attributedBodyText(Data(bytes: blob, count: Int(sqlite3_column_bytes(statement, 2))))
-            }
-            // An edited message keeps its earlier versions; the banner shows the one that arrived.
-            var versions = text.map { [$0] } ?? []
-            if let blob = sqlite3_column_blob(statement, 4) {
-                versions += editedVersions(Data(bytes: blob, count: Int(sqlite3_column_bytes(statement, 4))))
-            }
-            guard versions.contains(where: { banner.matches($0) }) else { continue }
-            // The same words from someone else are not this banner's message.
-            let sender = sqlite3_column_text(statement, 5).map { String(cString: $0) } ?? ""
-            guard isSender(title, sender) else { otherSenders += 1; continue }
-            chats.insert(guid)
-            if let groupID = sqlite3_column_text(statement, 3).map({ String(cString: $0) }), !groupID.isEmpty {
-                groupIDs[guid] = groupID
-            }
+            guard let blob = sqlite3_column_blob(statement, 0) else { continue }
+            if let record = record(Data(bytes: blob, count: Int(sqlite3_column_bytes(statement, 0)))) { records.append(record) }
         }
-        // Copies of one conversation on different services share the identifier after the service.
-        let conversations = Set(chats.compactMap(conversation(fromGUID:)).map { "\($0.isGroup ? "+" : "-");\($0.identifier)" })
-        logger.notice("lookup rows=\(rows, privacy: .public) otherSenders=\(otherSenders, privacy: .public) matchingChats=\(chats.count, privacy: .public) conversations=\(conversations.count, privacy: .public) groupBanner=\(isGroupBanner, privacy: .public)")
-        guard conversations.count == 1, let guid = chats.first, var found = conversation(fromGUID: guid) else { return .notFound }
-        found.groupID = chats.lazy.compactMap { groupIDs[$0] }.first
-        guard found.isGroup == isGroupBanner else {
-            logger.notice("lookup refused: banner and conversation kinds differ")
-            return .notFound
+        let matching = records.filter { shows($0, title: title, body: body) }
+        let lookup = match(records, title: title, body: body)
+        let bannerID = matching.contains { record in record.identifier.map(hints.contains) ?? false }
+        if case .found = lookup {
+            logger.notice("lookup records=\(records.count, privacy: .public) matching=\(matching.count, privacy: .public) bannerID=\(bannerID, privacy: .public)")
+        } else {
+            // Lengths only, to see why a banner and its record differ.
+            let lengths = records.map { "\($0.title.count)/\(($0.subtitle ?? "").count)/\($0.body.count)" }.joined(separator: ",")
+            logger.notice("lookup records=\(records.count, privacy: .public) matching=\(matching.count, privacy: .public) threads=\(Set(matching.map(\.thread)).count, privacy: .public) banner=\(title.count, privacy: .public)/\(body.count, privacy: .public) records=\(lengths, privacy: .public)")
         }
+        return lookup
+    }
+
+    /// The banner's conversation among these records: every record that shows the banner names it.
+    static func match(_ records: [Record], title: String, body: String) -> Lookup {
+        let matching = records.filter { shows($0, title: title, body: body) }
+        guard Set(matching.map(\.thread)).count == 1, let record = matching.first,
+              var found = conversation(fromGUID: record.thread) else { return .notFound }
+        found.openURL = record.link.flatMap(URL.init(string:))
         return .found(found)
+    }
+
+    /// The banner shows this record: the same sender, and the group's name (if any) over the same
+    /// message. A banner macOS cut short (ending in "…", or at its 1,024-character limit) shows a long
+    /// enough start of it.
+    static func shows(_ record: Record, title: String, body: String) -> Bool {
+        guard normalized(record.title) == normalized(title) else { return false }
+        let shown = normalized(body)
+        guard !shown.isEmpty else { return false }
+        let posted = normalized([record.subtitle ?? "", record.body].filter { !$0.isEmpty }.joined(separator: "\n"))
+        if shown == posted { return true }
+        guard body.hasSuffix("…") || body.count == 1024 else { return false }
+        let start = shown.trimmingCharacters(in: CharacterSet(charactersIn: "…").union(.whitespaces))
+        return start.count >= 12 && posted.hasPrefix(start)
+    }
+
+    /// A record's request, as macOS archives it: "req" holds the title ("titl"), subtitle ("subt"),
+    /// body, thread ("thre"), link ("durl") and identifier ("iden").
+    static func record(_ data: Data) -> Record? {
+        guard let archive = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let request = archive["req"] as? [String: Any],
+              let thread = request["thre"] as? String, conversation(fromGUID: thread) != nil else { return nil }
+        return Record(title: request["titl"] as? String ?? "", subtitle: request["subt"] as? String,
+                      body: request["body"] as? String ?? "", thread: thread,
+                      link: request["durl"] as? String, identifier: request["iden"] as? String)
     }
 
     /// "iMessage;+;chat123" → group "chat123"; "any;-;+61400000000" → one-to-one "+61400000000".
@@ -326,64 +326,6 @@ enum IslandMessagesChat {
     static func normalized(_ text: String) -> String {
         text.replacingOccurrences(of: "\u{FFFC}", with: " ")
             .split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
-    }
-
-    /// What a banner shows, to match a message against. A message matches a line exactly, or the
-    /// whole text (for a group, the text under the group's name). Only a banner macOS shortened,
-    /// ending in "…" or cut at its 1,024-character limit, may show just the start of the message, so
-    /// only then does a long enough start count: "See you tomorrow" is not "See you tomorrow at noon".
-    struct BannerText {
-        let lines: Set<String>
-        let whole: Set<String>
-        let shortened: Bool
-
-        init(body: String, isGroup: Bool) {
-            let parts = body.components(separatedBy: "\n")
-            lines = Set(parts.map(IslandMessagesChat.normalized).filter { !$0.isEmpty })
-            let texts = [body] + (isGroup && parts.count > 1 ? [parts.dropFirst().joined(separator: "\n")] : [])
-            whole = Set(texts.map(IslandMessagesChat.normalized).filter { !$0.isEmpty })
-            shortened = body.hasSuffix("…") || body.count == 1024
-        }
-
-        func matches(_ message: String) -> Bool {
-            let text = IslandMessagesChat.normalized(message)
-            if lines.contains(text) || whole.contains(text) { return true }
-            guard shortened else { return false }
-            return whole.contains { candidate in
-                let start = candidate.trimmingCharacters(in: CharacterSet(charactersIn: "…").union(.whitespaces))
-                return start.count >= 12 && text.hasPrefix(start)
-            }
-        }
-    }
-
-    /// `message_summary_info` holds each version of an edited message under "ec": the message's
-    /// part number, then a list of versions, each with its text archived like `attributedBody` ("t").
-    static func editedVersions(_ data: Data) -> [String] {
-        guard let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let parts = info["ec"] as? [String: Any] else { return [] }
-        return parts.values.flatMap { part -> [String] in
-            ((part as? [[String: Any]]) ?? []).compactMap { ($0["t"] as? Data).flatMap(attributedBodyText) }
-        }
-    }
-
-    /// Newer macOS stores some message text only in `attributedBody` (an archived NSAttributedString):
-    /// the string follows the "NSString" class marker as a length-prefixed UTF-8 run.
-    static func attributedBodyText(_ data: Data) -> String? {
-        let bytes = [UInt8](data)
-        guard let marker = bytes.firstRange(of: Array("NSString".utf8)) else { return nil }
-        var index = marker.upperBound
-        while index < bytes.count, bytes[index] != 0x2B { index += 1 }   // "+" precedes the length
-        index += 1
-        guard index < bytes.count else { return nil }
-        var length = Int(bytes[index]); index += 1
-        if length == 0x81, index + 1 < bytes.count {
-            length = Int(bytes[index]) | Int(bytes[index + 1]) << 8; index += 2
-        } else if length == 0x82, index + 3 < bytes.count {
-            length = Int(bytes[index]) | Int(bytes[index + 1]) << 8 | Int(bytes[index + 2]) << 16 | Int(bytes[index + 3]) << 24
-            index += 4
-        }
-        guard length > 0, index + length <= bytes.count else { return nil }
-        return String(bytes: bytes[index..<(index + length)], encoding: .utf8)
     }
 }
 

@@ -201,9 +201,7 @@
   "privacy": {
     "dataObserved": [
       "notification-content",
-      "display-state",
-      "message-history",
-      "contact-names"
+      "display-state"
     ],
     "dataPersisted": [
       "plugin-configuration"

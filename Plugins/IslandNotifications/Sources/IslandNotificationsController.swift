@@ -77,7 +77,6 @@ final class IslandNotificationsController {
         self.localization = localization
         enabled = storage.bool(forKey: "enabled")
         claudeCards = storage.bool(forKey: "claudeCards")
-        messagesReplies = storage.bool(forKey: "messagesReplies")
         presenter = IslandNotificationPresenter(localization: localization)
         let lines = storage.integer(forKey: "previewLines")
         if IslandNotificationPresenter.previewLineRange.contains(lines) { presenter.previewLines = lines }
@@ -135,16 +134,6 @@ final class IslandNotificationsController {
     private(set) var claudeCards = false
     private var claudePosts = IslandClaudePosts()
 
-    /// Off by default: replying needs Messages' history (Full Disk Access) and Contacts, which is asked
-    /// for only when this is switched on.
-    private(set) var messagesReplies = false
-
-    func setMessagesReplies(_ value: Bool) {
-        messagesReplies = value; storage.set(value, forKey: "messagesReplies")
-        if value { IslandMessagesSender.requestContactsIfNeeded() }
-        onStateChange?()
-    }
-
     func setClaudeCards(_ value: Bool) {
         claudeCards = value; storage.set(value, forKey: "claudeCards")
         if value { IslandClaudeNotice.requestAuthorization() }
@@ -172,7 +161,7 @@ final class IslandNotificationsController {
             loggedHistoryAccess = true
             let logger = logger
             Task.detached(priority: .utility) {
-                logger.notice("messages history readable=\(IslandMessagesChat.isAvailable, privacy: .public)")
+                logger.notice("notification records readable=\(IslandMessagesChat.isAvailable, privacy: .public)")
             }
         }
         if observer.pid == nil {
@@ -695,7 +684,7 @@ final class IslandNotificationsController {
         if case .split(let frame) = placement { activity = frame } else { activity = nil }
         currentShownAt = ProcessInfo.processInfo.systemUptime
         presenter.present(notification, anchor: anchor, activity: activity, waiting: 0,
-                          replyable: notification.canReply && (notification.claudeChat != nil || messagesReplies),
+                          replyable: notification.canReply,
                           onOpen: { [weak self] in self?.openCurrent() },
                           onClose: { [weak self] in self?.finishCurrent(dismissNative: true, reason: "closed") })
     }
@@ -757,7 +746,7 @@ final class IslandNotificationsController {
             let outcome = if let chat = notification.claudeChat {
                 await IslandClaudeReply.send(text, to: chat, stillWanted: stillWanted)
             } else {
-                await Self.replyInMessages(text, to: notification, stillWanted: stillWanted)
+                await self.replyInMessages(text, to: notification, stillWanted: stillWanted)
             }
             guard self.generation == generation, queue.current === notification, !closing else { return }
             logger.notice("reply outcome=\(String(describing: outcome), privacy: .public)")
@@ -787,40 +776,43 @@ final class IslandNotificationsController {
         }
     }
 
-    /// The exact conversation comes from Messages' history; the message may land there a moment
-    /// after its banner. No match (or no access) means no reply, never a guess. Until the banner's
-    /// own message has surely been written (`settledAfter`), only messages from around its arrival
-    /// count; after that the whole window, where a second conversation with the same text makes the
-    /// match ambiguous. Only a banner whose arrival MacTools saw is looked up at all.
-    private static func messagesConversation(title: String, body: String, lineCount: Int, arrivedAt arrival: Date) async -> IslandMessagesChat.Lookup {
-        let isGroup = lineCount > 2
-        var lookup = IslandMessagesChat.Lookup.notFound
-        var attempts = 0
-        repeat {
-            let settled = Date().timeIntervalSince(arrival) >= IslandMessagesChat.settledAfter
-            lookup = await Task.detached(priority: .userInitiated) {
-                IslandMessagesChat.resolve(title: title, body: body, isGroupBanner: isGroup, arrivedAt: arrival, recentOnly: !settled)
-            }.value
-            guard lookup == .notFound, !Task.isCancelled else { break }
-            if settled, attempts >= 3 { break }
-            attempts += 1
-            try? await Task.sleep(for: .milliseconds(500))
-        } while true
-        return lookup
+    /// A Messages card's conversation comes from macOS's record of its notification, written about
+    /// 5 s after the banner. It is read as the card arrives, before reading the message on another
+    /// device withdraws it, and a reply sent sooner waits for it. No record (or no access) means no
+    /// reply, never a guess. Only a banner whose arrival MacTools saw is looked up at all.
+    private func readMessagesChat(_ notification: IslandNotification) {
+        guard notification.messagesLookup == nil, notification.claudeChat == nil,
+              notification.bundleIdentifier == "com.apple.MobileSMS", notification.arrivalConfirmed else { return }
+        let generation = generation
+        let (title, body, hints, arrival) = (notification.title, notification.body, notification.identityHints, notification.arrivalDate)
+        notification.messagesLookup = Task { [weak self] in
+            var lookup = IslandMessagesChat.Lookup.notFound
+            for delay in IslandMessagesChat.readAfter {
+                let wait = arrival.addingTimeInterval(delay).timeIntervalSinceNow
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                guard let self, self.generation == generation else { return .notFound }
+                lookup = await Task.detached(priority: .userInitiated) {
+                    IslandMessagesChat.resolve(title: title, body: body, arrivedAt: arrival, hints: hints)
+                }.value
+                guard lookup == .notFound else { break }
+            }
+            if case .found(let chat) = lookup {
+                notification.messagesChat = chat
+                if let id = notification.historyID, let link = chat.openURL { self?.history.setMessagesLink(link, for: id) }
+            }
+            return lookup
+        }
     }
 
-    /// The card's conversation: found once, then kept, so a reply and an open go to the same one.
-    private static func conversation(for notification: IslandNotification) async -> IslandMessagesChat.Lookup {
-        guard notification.arrivalConfirmed else { return .notFound }
+    /// The card's conversation: read once, then kept, so a reply and an open go to the same one.
+    private func conversation(for notification: IslandNotification) async -> IslandMessagesChat.Lookup {
         if let chat = notification.messagesChat { return .found(chat) }
-        let lookup = await messagesConversation(title: notification.title, body: notification.body,
-                                                lineCount: notification.lineCount, arrivedAt: notification.arrivalDate)
-        if case .found(let chat) = lookup { notification.messagesChat = chat }
-        return lookup
+        readMessagesChat(notification)
+        return await notification.messagesLookup?.value ?? .notFound
     }
 
-    private static func replyInMessages(_ text: String, to notification: IslandNotification,
-                                        stillWanted: @MainActor () -> Bool) async -> IslandReplyOutcome {
+    private func replyInMessages(_ text: String, to notification: IslandNotification,
+                                 stillWanted: @MainActor () -> Bool) async -> IslandReplyOutcome {
         guard case .found(let chat) = await conversation(for: notification) else { return .noConversation }
         guard stillWanted() else { return .failed }
         return await IslandMessagesReply.send(text, toChat: chat)
@@ -851,10 +843,10 @@ final class IslandNotificationsController {
             logger.notice("card open banner=\(opened, privacy: .public)")
             guard self.generation == generation else { return }
             // macOS removes a banner after a few seconds; a Messages card that outlives it still
-            // opens its conversation, found the same way replies are (one adopted from before
+            // opens its conversation by its notification's own link (one adopted from before
             // MacTools saw it opens Messages itself).
             if !opened, notification.bundleIdentifier == "com.apple.MobileSMS",
-               case .found(let chat) = await Self.conversation(for: notification),
+               case .found(let chat) = await self.conversation(for: notification),
                let url = chat.openURL, NSWorkspace.shared.open(url) {
                 // Opened the exact conversation.
             } else if !opened, let url = notification.appURL {
@@ -921,10 +913,10 @@ final class IslandNotificationsController {
                                        bundleIdentifier: notification.bundleIdentifier,
                                        title: notification.title, body: notification.body,
                                        claudeChat: notification.claudeChat, lineCount: notification.lineCount,
-                                       arrivalConfirmed: notification.arrivalConfirmed,
                                        claudeRequestID: notification.claudeRequestID)
         notification.historyID = entry.id
         history.add(entry)
+        readMessagesChat(notification)
     }
 
     func setHistoryContentHeight(_ height: CGFloat) {
@@ -961,15 +953,11 @@ final class IslandNotificationsController {
             return
         }
         Task {
-            var opened = await inCenter(.open, entry)
+            // A Messages entry opens its own conversation by the link its notification carried, so a
+            // later notification with the same text can't stand in for it.
+            var opened = entry.messagesLink.map { NSWorkspace.shared.open($0) } ?? false
+            if !opened { opened = await inCenter(.open, entry) }
             // Gone from Notification Centre (the app withdrew it, or it was cleared there).
-            // An entry adopted from before MacTools saw it opens Messages itself.
-            if !opened, entry.bundleIdentifier == "com.apple.MobileSMS", entry.arrivalConfirmed,
-               case .found(let chat) = await Self.messagesConversation(title: entry.title, body: entry.body,
-                                                                      lineCount: entry.lineCount, arrivedAt: entry.date),
-               let url = chat.openURL {
-                opened = NSWorkspace.shared.open(url)
-            }
             if !opened, let url = entry.appURL {
                 NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
             }

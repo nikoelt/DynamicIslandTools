@@ -222,15 +222,17 @@ final class IslandNotification: @unchecked Sendable {
     let lineCount: Int
     /// When MacTools received it (system uptime).
     let arrivedAt = ProcessInfo.processInfo.systemUptime
-    /// The same moment on the clock, which Messages' history dates are compared with.
+    /// The same moment on the clock, which notification records' delivery dates are compared with.
     let arrivalDate = Date()
     /// False for a banner that was already on screen when the island first read it (at start, or
-    /// after a read it missed): when it really arrived is unknown, so Messages' history can't be
-    /// matched to it. Such a card has no reply field and opens Messages itself.
+    /// after a read it missed): when it really arrived is unknown, so its notification's record
+    /// can't be told by time. Such a card has no reply field and opens Messages itself.
     @MainActor var arrivalConfirmed = true
-    /// The Messages conversation this card's message was found in, once found: replies and opening
-    /// keep to it.
+    /// The Messages conversation this card's notification names, once its record is read: replies
+    /// and opening keep to it.
     @MainActor var messagesChat: IslandMessagesChat.Conversation?
+    /// Reading that record, started as the card arrives (see IslandMessagesChat.readAfter).
+    @MainActor var messagesLookup: Task<IslandMessagesChat.Lookup, Never>?
     /// Its entry in the panel's list.
     @MainActor var historyID: UUID?
     /// For a Claude card: MacTools' own notice behind it.
@@ -245,11 +247,10 @@ final class IslandNotification: @unchecked Sendable {
     /// is tracked like any other; only what the card shows and where a reply goes differ.
     @MainActor var claudeChat: IslandClaudeChat?
     /// Claude chat cards and Messages banners get the inline reply field. Messages replies go only
-    /// to the exact conversation id from Messages' history, so they need that history to be readable,
-    /// a confirmed arrival to match it against, and a sender that can be checked against the title.
+    /// to the conversation the notification's own record names, so they need the records to be
+    /// readable and a confirmed arrival to find the record by.
     @MainActor var canReply: Bool {
-        claudeChat != nil || (bundleIdentifier == "com.apple.MobileSMS" && arrivalConfirmed
-                              && IslandMessagesSender.canVerify(title: title) && IslandMessagesChat.isAvailable)
+        claudeChat != nil || (bundleIdentifier == "com.apple.MobileSMS" && arrivalConfirmed && IslandMessagesChat.isAvailable)
     }
 
     /// A banner with a third line has a subtitle between the title and the message: for a group

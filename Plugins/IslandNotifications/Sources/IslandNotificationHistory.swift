@@ -16,10 +16,10 @@ struct IslandHistoryEntry: Identifiable, Equatable {
     let body: String
     /// A Claude chat turn: its row in Notification Centre is MacTools' notice (see `claudeRequestID`).
     let claudeChat: IslandClaudeChat?
-    /// Banner text lines, for finding a Messages conversation if Notification Centre no longer has it.
+    /// Banner text lines; a third one is a subtitle.
     let lineCount: Int
-    /// MacTools saw the banner arrive; without that its Messages conversation isn't looked up.
-    var arrivalConfirmed = true
+    /// A Messages entry: the link its notification opens, once the card has read it.
+    var messagesLink: URL?
     /// A Claude entry: MacTools' own notice behind it, removed when the entry is opened or cleared.
     var claudeRequestID: String?
 
@@ -51,6 +51,10 @@ final class IslandNotificationHistory: ObservableObject {
     }
 
     func remove(_ entry: IslandHistoryEntry) { entries.removeAll { $0.id == entry.id } }
+    func setMessagesLink(_ link: URL, for id: UUID) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[index].messagesLink = link
+    }
     func removeGroup(_ key: String) { entries.removeAll { $0.groupKey == key } }
     func removeAll() { entries.removeAll() }
 

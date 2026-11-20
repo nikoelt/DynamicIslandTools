@@ -69,41 +69,56 @@ final class IslandNotificationStateTests: XCTestCase {
         }
     }
 
-    /// An archived string the way Messages stores one: the "NSString" class marker, then "+" and
-    /// a length-prefixed UTF-8 run (one byte, or 0x81 and two bytes).
-    private func archivedText(_ text: String) -> Data {
-        let utf8 = Array(text.utf8)
-        let length: [UInt8] = utf8.count < 0x80 ? [UInt8(utf8.count)] : [0x81, UInt8(utf8.count & 0xFF), UInt8(utf8.count >> 8)]
-        return Data([0x04, 0x0B] + Array("streamtyped".utf8) + Array("NSString".utf8) + [0x01, 0x94, 0x84, 0x01, 0x2B] + length + utf8 + [0x86])
+    private typealias Record = IslandMessagesChat.Record
+
+    private func record(_ title: String, _ body: String, subtitle: String? = nil, thread: String = "any;-;+61400000000") -> Record {
+        Record(title: title, subtitle: subtitle, body: body, thread: thread, link: "sms://open?address=+61400000000", identifier: "M1")
     }
 
-    func testEditedMessageKeepsEveryVersionForMatchingTheBanner() throws {
-        let original = "See you at the station"
-        let edited = String(repeating: "Running late, ", count: 10) + original
-        let info: [String: Any] = [
-            "ec": ["0": [["t": archivedText(original), "d": 1.0], ["t": archivedText(edited), "d": 2.0]]],
-            "ust": true
-        ]
-        let data = try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0)
-        XCTAssertEqual(IslandMessagesChat.editedVersions(data), [original, edited])
-        XCTAssertEqual(IslandMessagesChat.attributedBodyText(archivedText(edited)), edited)
+    func testANotificationRecordNamesItsConversation() throws {
+        let archive: [String: Any] = ["app": "com.apple.MobileSMS", "req": [
+            "titl": "Alice", "body": "See you there", "thre": "any;-;+61400000000",
+            "durl": "sms://open?address=+61400000000", "iden": "M1"
+        ]]
+        let data = try PropertyListSerialization.data(fromPropertyList: archive, format: .binary, options: 0)
+        let decoded = try XCTUnwrap(IslandMessagesChat.record(data))
+        XCTAssertEqual(decoded, record("Alice", "See you there"))
+        XCTAssertEqual(IslandMessagesChat.match([decoded], title: "Alice", body: "See you there"),
+                       .found(.init(identifier: "+61400000000", isGroup: false, openURL: URL(string: "sms://open?address=+61400000000"))))
+        // A record without a conversation is not one to reply to.
+        let threadless = try PropertyListSerialization.data(fromPropertyList: ["req": ["titl": "Alice", "body": "Hi"]], format: .binary, options: 0)
+        XCTAssertNil(IslandMessagesChat.record(threadless))
     }
 
-    func testUneditedMessageHasNoEarlierVersions() throws {
-        let data = try PropertyListSerialization.data(fromPropertyList: ["amc": 0], format: .binary, options: 0)
-        XCTAssertEqual(IslandMessagesChat.editedVersions(data), [])
-        XCTAssertEqual(IslandMessagesChat.editedVersions(Data([0x00, 0x01])), [])
+    func testTheSameTextFromAnotherConversationMakesTheBannerAmbiguous() {
+        let alice = record("Alex", "OK")
+        let other = record("Alex", "OK", thread: "any;-;+61411111111")
+        XCTAssertEqual(IslandMessagesChat.match([alice, other], title: "Alex", body: "OK"), .notFound)
+        // Two records of one conversation (the same message on two services) still name it.
+        guard case .found(let chat) = IslandMessagesChat.match([alice, alice], title: "Alex", body: "OK") else { return XCTFail() }
+        XCTAssertEqual(chat.identifier, "+61400000000")
+        // Someone else's record with other words is not a match at all.
+        XCTAssertEqual(IslandMessagesChat.match([record("Sam", "OK")], title: "Alex", body: "OK"), .notFound)
     }
 
-    func testMessagesLookupWindowStaysFixedToTheBannersArrival() {
-        let arrival = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        let window = IslandMessagesChat.dateWindow(around: arrival)
-        let nanoseconds = { (offset: TimeInterval) in Int64((arrival.timeIntervalSinceReferenceDate + offset) * 1_000_000_000) }
-        XCTAssertTrue(window.contains(nanoseconds(-299)))
-        XCTAssertTrue(window.contains(nanoseconds(25)))
-        // A message from someone else ten minutes later never matches a card that is still open.
-        XCTAssertFalse(window.contains(nanoseconds(600)))
-        XCTAssertFalse(window.contains(nanoseconds(-301)))
+    func testAGroupBannerMatchesItsRecordWithTheGroupsName() {
+        let group = record("Alex", "See you soon", subtitle: "Family", thread: "any;+;chat123456789")
+        guard case .found(let chat) = IslandMessagesChat.match([group, record("Alex", "See you soon")],
+                                                               title: "Alex", body: "Family\nSee you soon") else { return XCTFail() }
+        XCTAssertEqual(chat.identifier, "chat123456789")
+        XCTAssertTrue(chat.isGroup)
+    }
+
+    func testABannerShowsOnlyTheStartOfARecordWhenMacOSShortenedIt() {
+        let shows = { (body: String, posted: String) in IslandMessagesChat.shows(self.record("Alex", posted), title: "Alex", body: body) }
+        XCTAssertTrue(shows("See you tomorrow", "See you tomorrow"))
+        XCTAssertFalse(shows("See you tomorrow", "See you tomorrow at noon"))
+        XCTAssertTrue(shows("See you tomorrow at the…", "See you tomorrow at the station"))
+        let long = String(repeating: "word ", count: 300)
+        XCTAssertTrue(shows(String(long.prefix(1024)), long))
+        XCTAssertFalse(shows("Hi…", "Hi there, how are you?"))
+        // A photo's placeholder and line breaks aside, the words are compared.
+        XCTAssertTrue(shows("Look at\nthis", "\u{FFFC}Look at this"))
     }
 
     func testClaudeChatIsUniqueOnlyWhileNoOtherChatHasItsTitle() {
@@ -196,54 +211,6 @@ final class IslandNotificationStateTests: XCTestCase {
         XCTAssertNil(posts.take(title: "Notes", body: "Saved the file.", fromMacTools: true, at: IslandClaudePosts.wait + 1))
     }
 
-    func testABannerMatchesOnlyTheStartOfAMessageWhenMacOSShortenedIt() {
-        typealias Banner = IslandMessagesChat.BannerText
-        // A whole banner is not the start of someone else's longer message.
-        let full = Banner(body: "See you tomorrow", isGroup: false)
-        XCTAssertTrue(full.matches("See you tomorrow"))
-        XCTAssertFalse(full.matches("See you tomorrow at noon"))
-        // Shortened with "…", or cut at the 1,024-character limit, a long enough start counts.
-        XCTAssertTrue(Banner(body: "See you tomorrow at the…", isGroup: false).matches("See you tomorrow at the station"))
-        let long = String(repeating: "word ", count: 300)
-        XCTAssertTrue(Banner(body: String(long.prefix(1024)), isGroup: false).matches(long))
-        XCTAssertFalse(Banner(body: "Hi…", isGroup: false).matches("Hi there, how are you?"))
-    }
-
-    func testAGroupBannersMessageMatchesWithoutTheGroupsName() {
-        let banner = IslandMessagesChat.BannerText(body: "The team\nFirst line\nsecond line", isGroup: true)
-        XCTAssertTrue(banner.matches("First line\nsecond line"))
-        XCTAssertFalse(banner.matches("First line and more"))
-        // A photo's placeholder in the message is not text the banner shows.
-        XCTAssertTrue(IslandMessagesChat.BannerText(body: "Look at this", isGroup: false).matches("\u{FFFC}Look at this"))
-    }
-
-    func testOnlyTheSenderTheBannerNamesCounts() {
-        let contacts: (String) -> Set<String> = { handle in
-            ["+61400000001": ["Alice Smith", "Alice"], "+61400000002": ["Bob Jones", "Bob"]][handle] ?? []
-        }
-        // Alice's banner: Bob's identical "OK" is from someone else.
-        XCTAssertTrue(IslandMessagesSender.matches(title: "Alice", handle: "+61400000001", contactNames: contacts))
-        XCTAssertFalse(IslandMessagesSender.matches(title: "Alice", handle: "+61400000002", contactNames: contacts))
-        // Someone not in Contacts: the title is their number or address, in any written form.
-        XCTAssertTrue(IslandMessagesSender.matches(title: "+61 412 345 678", handle: "+61412345678", contactNames: contacts))
-        XCTAssertTrue(IslandMessagesSender.matches(title: "0412 345 678", handle: "+61412345678", contactNames: contacts))
-        XCTAssertFalse(IslandMessagesSender.matches(title: "0412 999 000", handle: "+61412345678", contactNames: contacts))
-        XCTAssertTrue(IslandMessagesSender.matches(title: "Sam@Example.com", handle: "sam@example.com", contactNames: contacts))
-        // A name can't be checked without Contacts; a number or address can.
-        XCTAssertTrue(IslandMessagesSender.isHandle("+61 412 345 678"))
-        XCTAssertFalse(IslandMessagesSender.isHandle("Alice"))
-    }
-
-    func testUntilTheHistoryHasSettledOnlyMessagesFromAroundTheArrivalCount() {
-        let arrival = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        let window = IslandMessagesChat.dateWindow(around: arrival, recentOnly: true)
-        let nanoseconds = { (offset: TimeInterval) in Int64((arrival.timeIntervalSinceReferenceDate + offset) * 1_000_000_000) }
-        XCTAssertTrue(window.contains(nanoseconds(-20)))
-        XCTAssertTrue(window.contains(nanoseconds(25)))
-        // Someone else's identical message from three minutes earlier is not this banner's.
-        XCTAssertFalse(window.contains(nanoseconds(-180)))
-    }
-
     func testAClaudeCardsBannerIsNotTakenForANewerNotification() {
         let element = AXUIElementCreateApplication(getpid())
         // The card shows the whole reply; its banner showed the start.
@@ -257,9 +224,8 @@ final class IslandNotificationStateTests: XCTestCase {
     @MainActor
     func testAnAlertAdoptedFromBeforeMacToolsSawItHasNoMessagesReply() {
         let element = AXUIElementCreateApplication(getpid())
-        // A sender not in Contacts: the banner's title is their number, which needs no Contacts to check.
         let notification = IslandNotification(element: element, window: element, originalPosition: .zero, style: .persistent,
-                                              title: "+61 412 345 678", body: "See you there", identityHints: [])
+                                              title: "Alice", body: "See you there", identityHints: [])
         notification.appURL = URL(fileURLWithPath: "/System/Applications/Messages.app")
         XCTAssertEqual(notification.canReply, IslandMessagesChat.isAvailable)
         notification.arrivalConfirmed = false
