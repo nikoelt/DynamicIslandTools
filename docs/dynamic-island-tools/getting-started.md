@@ -60,6 +60,12 @@ In MacTools Settings, open each plugin's page:
 | Dynamic Island Downloads | **Show Progress Beside the Island** and **Notify When a Download Finishes**. | Nothing extra. |
 | Dynamic Island Hover Panel | On by default once installed. | Nothing. |
 
+<p align="center"><img src="images/island-notifications-settings.png" width="80%" alt="Dynamic Island Notifications settings page"></p>
+
+The hover panel's page sets how far around the island the pointer opens the panel, and how long it waits before showing and hiding:
+
+<p align="center"><img src="images/hover-panel-settings.png" width="80%" alt="Dynamic Island Hover Panel settings: panel style, trigger width, lower trigger, show and hide delays"></p>
+
 ## macOS settings that matter
 
 These are system settings, so you change them yourself:

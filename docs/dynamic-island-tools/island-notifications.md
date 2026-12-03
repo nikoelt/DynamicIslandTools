@@ -66,6 +66,14 @@ The **Notifications** panel lists what the island has shown since MacTools start
 
 Opening or clearing an entry acts on its row in Notification Centre, so the app opens the exact item. Notification Centre is opened out of sight for this and closed again. A Messages entry whose conversation was found opens that conversation directly. If the row is gone, the entry opens its app.
 
+## Settings
+
+<p align="center"><img src="images/island-notifications-settings.png" width="80%" alt="Dynamic Island Notifications settings: Enable Dynamic Island notifications, Claude chat cards, and Preview lines"></p>
+
+- **Enable Dynamic Island notifications** turns the cards on or off. Off, every banner stays a normal macOS banner.
+- **Claude chat cards** turns on cards for finished Claude Code chats (see [above](#claude-chat-cards)).
+- **Preview lines** sets how many message lines a closed card shows.
+
 ## Troubleshooting
 
 | Problem | Likely cause and fix |
