@@ -48,6 +48,8 @@ final class IslandNotificationPresenter {
     var onHoverChange: (() -> Void)?
     /// The user pressed Send (or Return) in the reply field.
     var onReply: ((String) -> Void)?
+    /// The user pulled the card down, or asked for the rest of its message, to read it.
+    var onReveal: (() -> Void)?
     /// A click anywhere outside an open (expanded) card.
     var onOutsideClick: (() -> Void)?
     private var outsideClickMonitor: Any?
@@ -124,7 +126,9 @@ final class IslandNotificationPresenter {
         card.onPushDismiss = { [weak self] in self?.pushDismiss() }
         card.onExpandRequest = { [weak self] on in
             guard let self, on ? self.canExpand && !self.isExpanded : self.isExpanded else { return false }
-            self.setExpanded(on); return true
+            self.setExpanded(on)
+            if on { self.onReveal?() }
+            return true
         }
         self.card = card
         card.updateExpandActions(canExpand: canExpand, expanded: isExpanded)
@@ -225,6 +229,7 @@ final class IslandNotificationPresenter {
     /// Pulling a compact card opens it (reply box included); if there is nothing more to show it
     /// is held on screen until dismissed, like pulling down an iOS banner.
     private func pullOpen() {
+        onReveal?()
         if canExpand, !isExpanded {
             setExpanded(true)
         } else if !isHeld {
@@ -234,9 +239,10 @@ final class IslandNotificationPresenter {
         }
     }
 
-    /// Pushing a compact card up sends it back into the island.
+    /// Pushing a card up sends it back into the island: a compact one, or an open one whose whole
+    /// message shows (the card's router decides which can be pushed).
     private func pushDismiss() {
-        guard !isExpanded, let card, !card.hasDraft, !card.isSendingReply else { return }
+        guard let card, !card.hasDraft, !card.isSendingReply else { return }
         closeHandler?()
     }
 
@@ -548,7 +554,8 @@ private final class IslandNotificationCard: NSView {
     /// Gesture results; the card's router decides them (see `route`).
     var onPullOpen: (() -> Void)?
     var onPushDismiss: (() -> Void)?
-    /// Set by the presenter: an open card only scrolls its message, never opens or dismisses.
+    /// Set by the presenter: an open card scrolls a long message, and only a card whose whole
+    /// message shows, with nothing typed, can still be pushed away.
     var isOpen = false
     /// The "pull to open" hint, shown when the card has more (cut-off text or a reply box).
     var showsGrabber = false { didSet { needsLayout = true } }
@@ -946,7 +953,9 @@ private final class IslandNotificationCard: NSView {
     //   Compact card: pull (content moves down) opens it, or holds it if there's nothing more;
     //                 push (content moves up) dismisses it into the island. 30 pt of net finger
     //                 travel acts; the glide after the fingers lift never counts.
-    //   Open card:    a long message scrolls (bouncing at its ends); nothing else happens.
+    //   Open card:    a long message scrolls (bouncing at its ends). When the whole message
+    //                 already shows and nothing is typed, a push dismisses it like a compact card;
+    //                 a pull does nothing.
     // Directions come from the raw scrollingDeltaY, the same sign NSScrollView scrolls by.
     // A card arms 0.3 s after it appears and after the pointer arrives, so a scroll meant for the
     // app underneath can't hit it.
@@ -976,6 +985,8 @@ private final class IslandNotificationCard: NSView {
             } else if let source, source.canScroll {
                 gestureOwner = .scroll
                 scrollOwner = source
+            } else if !bodyScroll.canScroll, !hasDraft, !isSendingReply {
+                gestureOwner = .card
             } else {
                 gestureOwner = .ignored
             }
@@ -988,6 +999,7 @@ private final class IslandNotificationCard: NSView {
             travel += event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 10
             if travel >= Self.actTravel {
                 gestureOwner = .spent
+                guard !isOpen else { break }
                 gestureLog.notice("pull: open travel=\(Int(self.travel), privacy: .public)")
                 onPullOpen?()
             } else if travel <= -Self.actTravel {

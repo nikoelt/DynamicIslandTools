@@ -71,6 +71,9 @@ final class IslandNotificationsController {
     private var localeSubscription: AnyCancellable?
     private var appObservers: [NSObjectProtocol] = []
     private var workspaceObserver: NSObjectProtocol?
+    /// The built-in display reports itself inactive while it sleeps, which stops the island; nothing
+    /// else says when it is back.
+    private var wakeObserver: NSObjectProtocol?
 
     init(storage: any PluginStorage, localization: PluginLocalization) {
         self.storage = storage
@@ -90,6 +93,7 @@ final class IslandNotificationsController {
         }
         presenter.onHoverChange = { [weak self] in self?.updateLifetime() }
         presenter.onReply = { [weak self] text in self?.reply(text) }
+        presenter.onReveal = { [weak self] in self?.markCurrentRead() }
         presenter.onOutsideClick = { [weak self] in
             guard let self, !self.presenter.isSendingReply else { return }
             self.finishCurrent(dismissNative: false, reason: "outside click")
@@ -111,6 +115,15 @@ final class IslandNotificationsController {
                     else { self?.refresh() }
                 }
             })
+        }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.refresh()
+                self.logger.notice("screens woke island=\(self.anchor != nil, privacy: .public)")
+            }
         }
         workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
@@ -161,7 +174,7 @@ final class IslandNotificationsController {
             loggedHistoryAccess = true
             let logger = logger
             Task.detached(priority: .utility) {
-                logger.notice("notification records readable=\(IslandMessagesChat.isAvailable, privacy: .public)")
+                logger.notice("messages log readable=\(IslandMessagesChat.isAvailable, privacy: .public)")
             }
         }
         if observer.pid == nil {
@@ -253,6 +266,8 @@ final class IslandNotificationsController {
         appObservers.removeAll()
         if let workspaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver) }
         workspaceObserver = nil
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        wakeObserver = nil
         stop()
     }
 
@@ -776,29 +791,26 @@ final class IslandNotificationsController {
         }
     }
 
-    /// A Messages card's conversation comes from macOS's record of its notification, written about
-    /// 5 s after the banner. It is read as the card arrives, before reading the message on another
-    /// device withdraws it, and a reply sent sooner waits for it. No record (or no access) means no
-    /// reply, never a guess. Only a banner whose arrival MacTools saw is looked up at all.
+    /// A Messages card's conversation comes from Notification Centre's log line for its banner
+    /// (IslandMessagesChat), read once, a few seconds after the banner so that another
+    /// conversation's banner that close would be seen too. A reply sent sooner waits for it. No line
+    /// (or no access) means no reply, never a guess. Only a banner whose arrival MacTools saw is
+    /// looked up at all.
     private func readMessagesChat(_ notification: IslandNotification) {
         guard notification.messagesLookup == nil, notification.claudeChat == nil,
               notification.bundleIdentifier == "com.apple.MobileSMS", notification.arrivalConfirmed else { return }
         let generation = generation
-        let (title, body, hints, arrival) = (notification.title, notification.body, notification.identityHints, notification.arrivalDate)
+        let (arrival, pid) = (notification.arrivalDate, observer.pid)
         notification.messagesLookup = Task { [weak self] in
-            var lookup = IslandMessagesChat.Lookup.notFound
-            for delay in IslandMessagesChat.readAfter {
-                let wait = arrival.addingTimeInterval(delay).timeIntervalSinceNow
-                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
-                guard let self, self.generation == generation else { return .notFound }
-                lookup = await Task.detached(priority: .userInitiated) {
-                    IslandMessagesChat.resolve(title: title, body: body, arrivedAt: arrival, hints: hints)
-                }.value
-                guard lookup == .notFound else { break }
-            }
+            let wait = arrival.addingTimeInterval(IslandMessagesChat.readAfter).timeIntervalSinceNow
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            guard let self, self.generation == generation, let pid else { return .notFound }
+            let lookup = await Task.detached(priority: .userInitiated) {
+                IslandMessagesChat.resolve(arrival: arrival, pid: pid)
+            }.value
             if case .found(let chat) = lookup {
                 notification.messagesChat = chat
-                if let id = notification.historyID, let link = chat.openURL { self?.history.setMessagesLink(link, for: id) }
+                if let id = notification.historyID, let link = chat.openURL { self.history.setMessagesLink(link, for: id) }
             }
             return lookup
         }
@@ -854,6 +866,24 @@ final class IslandNotificationsController {
             }
             closing = false
             finishCurrent(dismissNative: !opened, reason: "opened")
+        }
+    }
+
+    /// Opening a Messages card to read it marks the message read, with the banner's own "Mark as
+    /// Read", which Messages offers on text messages (not photos). Messages then withdraws the
+    /// notification, so its list entry goes as well; the card stays for a reply. The banner exists
+    /// only for its first few seconds, so a card opened later leaves the message unread.
+    private func markCurrentRead() {
+        guard let notification = queue.current, !notification.markReadTried, notification.claudeChat == nil,
+              notification.bundleIdentifier == "com.apple.MobileSMS" else { return }
+        notification.markReadTried = true
+        let names = IslandAX.messagesAction("Mark as Read")
+        Task {
+            let marked = await IslandAX.run { IslandAX.perform(anyOf: names, on: notification.element) }
+            logger.notice("marked read banner=\(marked, privacy: .public)")
+            guard marked, let entry = history.entries.first(where: { $0.id == notification.historyID }) else { return }
+            let motion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : IslandHistoryLayout.motion
+            withAnimation(motion) { history.remove(entry) }
         }
     }
 

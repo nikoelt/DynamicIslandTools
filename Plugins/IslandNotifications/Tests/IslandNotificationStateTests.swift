@@ -69,58 +69,6 @@ final class IslandNotificationStateTests: XCTestCase {
         }
     }
 
-    private typealias Record = IslandMessagesChat.Record
-
-    private func record(_ title: String, _ body: String, subtitle: String? = nil, thread: String = "any;-;+61400000000") -> Record {
-        Record(title: title, subtitle: subtitle, body: body, thread: thread, link: "sms://open?address=+61400000000", identifier: "M1")
-    }
-
-    func testANotificationRecordNamesItsConversation() throws {
-        let archive: [String: Any] = ["app": "com.apple.MobileSMS", "req": [
-            "titl": "Alice", "body": "See you there", "thre": "any;-;+61400000000",
-            "durl": "sms://open?address=+61400000000", "iden": "M1"
-        ]]
-        let data = try PropertyListSerialization.data(fromPropertyList: archive, format: .binary, options: 0)
-        let decoded = try XCTUnwrap(IslandMessagesChat.record(data))
-        XCTAssertEqual(decoded, record("Alice", "See you there"))
-        XCTAssertEqual(IslandMessagesChat.match([decoded], title: "Alice", body: "See you there"),
-                       .found(.init(identifier: "+61400000000", isGroup: false, openURL: URL(string: "sms://open?address=+61400000000"))))
-        // A record without a conversation is not one to reply to.
-        let threadless = try PropertyListSerialization.data(fromPropertyList: ["req": ["titl": "Alice", "body": "Hi"]], format: .binary, options: 0)
-        XCTAssertNil(IslandMessagesChat.record(threadless))
-    }
-
-    func testTheSameTextFromAnotherConversationMakesTheBannerAmbiguous() {
-        let alice = record("Alex", "OK")
-        let other = record("Alex", "OK", thread: "any;-;+61411111111")
-        XCTAssertEqual(IslandMessagesChat.match([alice, other], title: "Alex", body: "OK"), .notFound)
-        // Two records of one conversation (the same message on two services) still name it.
-        guard case .found(let chat) = IslandMessagesChat.match([alice, alice], title: "Alex", body: "OK") else { return XCTFail() }
-        XCTAssertEqual(chat.identifier, "+61400000000")
-        // Someone else's record with other words is not a match at all.
-        XCTAssertEqual(IslandMessagesChat.match([record("Sam", "OK")], title: "Alex", body: "OK"), .notFound)
-    }
-
-    func testAGroupBannerMatchesItsRecordWithTheGroupsName() {
-        let group = record("Alex", "See you soon", subtitle: "Family", thread: "any;+;chat123456789")
-        guard case .found(let chat) = IslandMessagesChat.match([group, record("Alex", "See you soon")],
-                                                               title: "Alex", body: "Family\nSee you soon") else { return XCTFail() }
-        XCTAssertEqual(chat.identifier, "chat123456789")
-        XCTAssertTrue(chat.isGroup)
-    }
-
-    func testABannerShowsOnlyTheStartOfARecordWhenMacOSShortenedIt() {
-        let shows = { (body: String, posted: String) in IslandMessagesChat.shows(self.record("Alex", posted), title: "Alex", body: body) }
-        XCTAssertTrue(shows("See you tomorrow", "See you tomorrow"))
-        XCTAssertFalse(shows("See you tomorrow", "See you tomorrow at noon"))
-        XCTAssertTrue(shows("See you tomorrow at the…", "See you tomorrow at the station"))
-        let long = String(repeating: "word ", count: 300)
-        XCTAssertTrue(shows(String(long.prefix(1024)), long))
-        XCTAssertFalse(shows("Hi…", "Hi there, how are you?"))
-        // A photo's placeholder and line breaks aside, the words are compared.
-        XCTAssertTrue(shows("Look at\nthis", "\u{FFFC}Look at this"))
-    }
-
     func testClaudeChatIsUniqueOnlyWhileNoOtherChatHasItsTitle() {
         typealias Session = IslandClaudeTurnWatcher.DesktopSession
         let card = Session(localID: "local_a", title: "Fix the build", cliSessionIDs: ["cli-a"])

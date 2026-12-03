@@ -186,6 +186,17 @@ enum IslandAX {
         centerActionNames[key] ?? [key]
     }
 
+    /// A Messages notification action ("Mark as Read") under every name Messages gives it. Messages
+    /// names its own notification actions, in the system language.
+    nonisolated static func messagesAction(_ english: String) -> Set<String> {
+        let path = "/System/Applications/Messages.app/Contents/Resources/Localizable.loctable"
+        guard let data = FileManager.default.contents(atPath: path),
+              let table = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: [String: Any]],
+              let base = table["en"] else { return [english] }
+        let keys = base.compactMap { $0.value as? String == english ? $0.key : nil }
+        return Set(table.values.flatMap { language in keys.compactMap { language[$0] as? String } }).union([english])
+    }
+
     private nonisolated static let centerActionNames: [String: Set<String>] = {
         let path = "/System/Library/CoreServices/NotificationCenter.app/Contents/Resources/Localizable.loctable"
         guard let data = FileManager.default.contents(atPath: path),
@@ -222,19 +233,21 @@ final class IslandNotification: @unchecked Sendable {
     let lineCount: Int
     /// When MacTools received it (system uptime).
     let arrivedAt = ProcessInfo.processInfo.systemUptime
-    /// The same moment on the clock, which notification records' delivery dates are compared with.
+    /// The same moment on the clock, which Notification Centre's log lines are compared with.
     let arrivalDate = Date()
     /// False for a banner that was already on screen when the island first read it (at start, or
-    /// after a read it missed): when it really arrived is unknown, so its notification's record
-    /// can't be told by time. Such a card has no reply field and opens Messages itself.
+    /// after a read it missed): when it really arrived is unknown, so its line in Notification
+    /// Centre's log can't be told by time. Such a card has no reply field and opens Messages itself.
     @MainActor var arrivalConfirmed = true
-    /// The Messages conversation this card's notification names, once its record is read: replies
-    /// and opening keep to it.
+    /// The Messages conversation Notification Centre logged for this card's banner, once read:
+    /// replies and opening keep to it.
     @MainActor var messagesChat: IslandMessagesChat.Conversation?
-    /// Reading that record, started as the card arrives (see IslandMessagesChat.readAfter).
+    /// Reading that, started as the card arrives (see IslandMessagesChat.readAfter).
     @MainActor var messagesLookup: Task<IslandMessagesChat.Lookup, Never>?
     /// Its entry in the panel's list.
     @MainActor var historyID: UUID?
+    /// The banner's "Mark as Read" has been tried, once, when the card was first opened.
+    @MainActor var markReadTried = false
     /// For a Claude card: MacTools' own notice behind it.
     @MainActor var claudeRequestID: String?
     /// A header label from the banner, e.g. "TIME-SENSITIVE".
@@ -247,8 +260,8 @@ final class IslandNotification: @unchecked Sendable {
     /// is tracked like any other; only what the card shows and where a reply goes differ.
     @MainActor var claudeChat: IslandClaudeChat?
     /// Claude chat cards and Messages banners get the inline reply field. Messages replies go only
-    /// to the conversation the notification's own record names, so they need the records to be
-    /// readable and a confirmed arrival to find the record by.
+    /// to the conversation Notification Centre logged for the banner, so they need its log to be
+    /// readable (an administrator account) and a confirmed arrival to find the line by.
     @MainActor var canReply: Bool {
         claudeChat != nil || (bundleIdentifier == "com.apple.MobileSMS" && arrivalConfirmed && IslandMessagesChat.isAvailable)
     }
