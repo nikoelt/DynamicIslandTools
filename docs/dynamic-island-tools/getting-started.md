@@ -7,6 +7,11 @@ This guide takes you from a fresh clone to island notifications and Draw Gesture
 - A MacBook Pro with the camera island, on macOS 27 or later. The island features only run on the built-in display; with the lid closed on an external display they stay off.
 - Xcode, and an Apple Developer team to sign the app. A team ID matters: macOS keeps permissions such as Accessibility tied to the signature, so a properly signed build keeps them across rebuilds.
 - An administrator account if you want to reply to Messages from the island (see [Replying to Messages](island-notifications.md#replying-to-messages)).
+- The Rust 1.97.1 toolchain with both Apple targets, for the Voice Control plugin that ships with MacTools. The first build compiles its driver and keeps it under `build/Dependencies`:
+
+  ```bash
+  rustup toolchain install 1.97.1 && rustup target add --toolchain 1.97.1 aarch64-apple-darwin x86_64-apple-darwin
+  ```
 
 ## Build and install
 
