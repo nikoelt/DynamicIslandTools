@@ -318,6 +318,22 @@
         "scripts/plugins/prepare-cua-driver.py"
       ],
       "licenseFile": "Sources/Resources/ThirdPartyNotices/CuaDriver-LICENSE.txt"
+    },
+    {
+      "id": "gesturefy",
+      "name": "Gesturefy",
+      "repository": "https://github.com/Robbendebiene/Gesturefy",
+      "revision": "780f0dc9d5df746756e8e30ac0a293da8755573b",
+      "license": "GPL-3.0-only",
+      "gpl3Compatibility": "compatible",
+      "relationship": "adapted",
+      "products": [
+        "plugin:draw-gestures"
+      ],
+      "paths": [
+        "Plugins/DrawGestures/Sources/GesturefyMatcher.swift"
+      ],
+      "licenseFile": "Sources/Resources/ThirdPartyNotices/Gesturefy-LICENSE.txt"
     }
   ]
 }

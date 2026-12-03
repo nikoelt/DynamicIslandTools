@@ -1,0 +1,208 @@
+{
+  "id": "draw-gestures",
+  "displayName": "绘制手势",
+  "summary": "用三指在触控板上画出形状，松开后运行对应的操作。",
+  "localizedMetadata": {
+    "zh-Hans": {
+      "displayName": "绘制手势",
+      "summary": "用三指在触控板上画出形状，松开后运行对应的操作。"
+    },
+    "en": {
+      "displayName": "Draw Gestures",
+      "summary": "Draw a shape with three fingers on the trackpad and lift to run its action."
+    },
+    "zh-Hant": {
+      "displayName": "繪製手勢",
+      "summary": "用三指在觸控板上畫出形狀，放開後執行對應的操作。"
+    },
+    "de": {
+      "displayName": "Zeichengesten",
+      "summary": "Zeichne mit drei Fingern eine Form auf dem Trackpad und heb sie an, um ihre Aktion auszuführen."
+    },
+    "es": {
+      "displayName": "Gestos dibujados",
+      "summary": "Dibuja una forma con tres dedos en el trackpad y levántalos para ejecutar su acción."
+    },
+    "fr": {
+      "displayName": "Gestes dessinés",
+      "summary": "Dessinez une forme avec trois doigts sur le trackpad et levez-les pour lancer son action."
+    },
+    "pt": {
+      "displayName": "Gestos desenhados",
+      "summary": "Desenhe uma forma com três dedos no trackpad e levante-os para executar a ação."
+    },
+    "ru": {
+      "displayName": "Рисованные жесты",
+      "summary": "Нарисуйте фигуру тремя пальцами на трекпаде и поднимите их, чтобы выполнить её действие."
+    },
+    "ja": {
+      "displayName": "描画ジェスチャ",
+      "summary": "トラックパッドに3本指で形を描き、指を離すとその操作を実行します。"
+    },
+    "ko": {
+      "displayName": "그리기 제스처",
+      "summary": "트랙패드에 세 손가락으로 모양을 그리고 떼면 해당 동작이 실행됩니다."
+    },
+    "ar": {
+      "displayName": "إيماءات الرسم",
+      "summary": "ارسم شكلاً بثلاثة أصابع على لوحة التتبع ثم ارفعها لتشغيل إجرائه."
+    },
+    "tr": {
+      "displayName": "Çizim Hareketleri",
+      "summary": "İzleme dörtgenine üç parmakla bir şekil çizin ve eylemini çalıştırmak için parmaklarınızı kaldırın."
+    }
+  },
+  "productStrings": {
+    "display-name": "@displayName",
+    "summary": "@summary",
+    "setup.requirements.title": "@standardSetup.requirements.title",
+    "setup.requirements.description": "@standardSetup.requirements.description"
+  },
+  "version": "0.1.0",
+  "minHostVersion": "2.2.4",
+  "pluginKitVersion": 7,
+  "bundleRelativePath": "DrawGestures.bundle",
+  "factoryClass": "DrawGesturesPlugin.DrawGesturesPluginFactory",
+  "build": {
+    "project": "../../MacTools.xcodeproj",
+    "scheme": "DrawGesturesPlugin"
+  },
+  "capabilities": {
+    "panelItems": [
+      "row"
+    ],
+    "settings": "form"
+  },
+  "permissions": [
+    "accessibility"
+  ],
+  "category": "productivity",
+  "presentation": {
+    "longDescription": "@productStrings.summary",
+    "examples": [
+      {
+        "id": "primary-use",
+        "text": "@productStrings.summary"
+      }
+    ],
+    "screenshots": [],
+    "documentationURL": "https://github.com/ggbond268/MacTools#plugins-and-settings",
+    "supportURL": "https://github.com/ggbond268/MacTools/issues",
+    "publisher": "MacTools",
+    "license": "GPL-3.0-only"
+  },
+  "discovery": {
+    "keywords": [
+      "gestures",
+      "mouse gestures",
+      "trackpad",
+      "draw",
+      "gesturefy",
+      "three finger"
+    ],
+    "localizedSynonyms": {
+      "zh-Hans": [
+        "绘制手势"
+      ],
+      "en": [
+        "Draw Gestures"
+      ],
+      "zh-Hant": [
+        "繪製手勢"
+      ],
+      "de": [
+        "Zeichengesten"
+      ],
+      "es": [
+        "Gestos dibujados"
+      ],
+      "fr": [
+        "Gestes dessinés"
+      ],
+      "pt": [
+        "Gestos desenhados"
+      ],
+      "ru": [
+        "Рисованные жесты"
+      ],
+      "ja": [
+        "描画ジェスチャ"
+      ],
+      "ko": [
+        "그리기 제스처"
+      ],
+      "ar": [
+        "إيماءات الرسم"
+      ],
+      "tr": [
+        "Çizim Hareketleri"
+      ]
+    },
+    "useCases": [
+      {
+        "id": "primary-use",
+        "title": "@productStrings.display-name"
+      }
+    ],
+    "goalCategories": [
+      "productivity"
+    ],
+    "relatedPluginIDs": [],
+    "alternativePluginIDs": []
+  },
+  "requirements": {
+    "minimumMacOSVersion": "27.0",
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "hardware": [],
+    "applications": [],
+    "executables": [],
+    "permissionIDs": [
+      "accessibility"
+    ],
+    "setupComplexity": "guided",
+    "requiresRelaunch": false
+  },
+  "privacy": {
+    "dataObserved": [
+      "input-events",
+      "pointer-events"
+    ],
+    "dataPersisted": [
+      "plugin-configuration"
+    ],
+    "retention": {
+      "policy": "user-controlled"
+    },
+    "networkUse": "none",
+    "networkDomains": [],
+    "allowsUserConfiguredDomains": false,
+    "telemetry": "none",
+    "processesSensitiveUserContent": false,
+    "diagnosticExportsContainUserData": false
+  },
+  "setup": {
+    "steps": [
+      {
+        "id": "review-requirements",
+        "title": "@productStrings.setup.requirements.title",
+        "description": "@productStrings.setup.requirements.description"
+      }
+    ],
+    "optionalSurfaces": []
+  },
+  "relationships": {
+    "relatedPluginIDs": [],
+    "includedPackIDs": [],
+    "suggestedRecipeIDs": [],
+    "supersedesPluginIDs": []
+  },
+  "preferencesBackup": {
+    "status": "partial",
+    "exclusions": [
+      "local-activation"
+    ]
+  }
+}

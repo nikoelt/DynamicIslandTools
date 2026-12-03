@@ -6,7 +6,7 @@ Run `python3 scripts/plugins/generate-preferences-backup-inventory.py` after cha
 Declarations describe supported field boundaries. Runtime availability and export/restore failures are reported separately.
 See [the backup contract](preferences-backup.md) for exclusions and recovery limits.
 
-localOnly: 4; none: 25; partial: 36; portable: 7.
+localOnly: 4; none: 25; partial: 37; portable: 7.
 
 | Plugin | ID | Coverage | Exclusion codes |
 | --- | --- | --- | --- |
@@ -36,6 +36,7 @@ localOnly: 4; none: 25; partial: 36; portable: 7.
 | [Display Volume](../../Plugins/DisplayVolume) | `display-volume` | partial | device-state |
 | [Hide Active App on Dock Click](../../Plugins/DockClickMinimize) | `dock-click-minimize` | portable | — |
 | [Dock Lock](../../Plugins/DockLock) | `dock-lock` | portable | — |
+| [Draw Gestures](../../Plugins/DrawGestures) | `draw-gestures` | partial | local-activation |
 | [Duo Status](../../Plugins/DuoStatus) | `duo-status` | partial | device-state |
 | [Eject Disks](../../Plugins/EjectDisk) | `eject-disk` | none | — |
 | [Empty Trash](../../Plugins/EmptyTrash) | `empty-trash` | none | — |

@@ -1,0 +1,6 @@
+# The click tap's C callback runs on its own thread and hands work to the main
+# thread itself, so the plugin keeps the Swift 5 concurrency model.
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
