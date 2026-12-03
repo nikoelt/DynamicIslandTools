@@ -34,4 +34,4 @@ The original MacTools README, with its full feature list, is in [MacTools-README
 
 ## License
 
-GPL-3.0, the same as MacTools. See [LICENSE](LICENSE). Draw Gestures adapts the matcher from [Gesturefy](https://github.com/Robbendebiene/Gesturefy) (GPL-3.0); see [Third-party notices](Sources/Resources/ThirdPartyNotices).
+GPL-3.0-only, the same as MacTools. See [LICENSE](LICENSE). Draw Gestures adapts the matcher from [Gesturefy](https://github.com/Robbendebiene/Gesturefy) (GPL-3.0); see [Third-party notices](Sources/Resources/ThirdPartyNotices).
