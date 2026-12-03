@@ -4,6 +4,8 @@
 
 ## Notification cards
 
+<p align="center"><img src="images/card-gestures.svg" width="85%" alt="Swipe up dismisses, pull down opens or holds, click opens, Esc closes, hover pauses"></p>
+
 | Card | Do this | What happens |
 | --- | --- | --- |
 | Closed | **Swipe up** | Dismisses it into the island. |
@@ -30,6 +32,8 @@ A card only reacts once it has been on screen for 0.3 seconds and after the poin
 Opening and clearing entries depend on Notification Centre accepting a hidden press. See [known issues](island-notifications.md#known-issues) if they stop working.
 
 ## Draw Gestures (trackpad)
+
+<p align="center"><img src="images/draw-gesture.svg" width="80%" alt="Three fingers draw an arc on the trackpad; the island shows the arc and New Tab or Window"></p>
 
 | Do this | What happens |
 | --- | --- |

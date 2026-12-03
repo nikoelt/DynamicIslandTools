@@ -4,6 +4,8 @@ macOS notifications become cards that grow out of the camera island, the way iPh
 
 For the technical design (how banners are read and hidden, recovery after a crash), see the [plugin guide](../plugins/island-notifications.md). For every swipe and click on one page, see the [gestures cheat sheet](gestures.md).
 
+<p align="center"><img src="images/card.png" width="60%" alt="A notification card under the camera island"></p>
+
 ## Cards
 
 - **One at a time.** A newer notification replaces an idle card after one second. A card you're holding, hovering, replying to or reading is never interrupted; the next one waits, and the card says how many are waiting.
@@ -11,6 +13,12 @@ For the technical design (how banners are read and hidden, recovery after a cras
 - **Preview lines.** Settings → Dynamic Island Notifications → **Preview lines** sets how many message lines a closed card shows. Pull down to see the rest.
 - **Live Activities.** With a compact system Live Activity in the island, the card splits below it. With an expanded one, banners stay as normal macOS banners.
 - **Clicking** a card opens exactly what the notification is about, through the notification's own action, as clicking the banner would.
+
+| Closed: a bar at the bottom means there's more | Open: the whole message, with × to close |
+| --- | --- |
+| <img src="images/card-more.png" alt="A closed card whose long message is cut off, with a grabber bar"> | <img src="images/card-open.png" alt="The same card pulled open, showing the whole message"> |
+
+<p align="center"><img src="images/card-gestures.svg" width="85%" alt="Swipe up dismisses, pull down opens or holds, click opens, Esc closes, hover pauses"></p>
 
 ## Replying to Messages
 
@@ -53,6 +61,8 @@ Your MacTools notification settings, Focus and preview privacy apply to these ca
 ## Notifications list
 
 The **Notifications** panel lists what the island has shown since MacTools started, stacked by app. It lives in memory only and is cleared when MacTools quits.
+
+<p align="center"><img src="images/notifications-list.png" width="50%" alt="The Notifications panel: one app's notifications stacked, the newest on top"></p>
 
 Opening or clearing an entry acts on its row in Notification Centre, so the app opens the exact item. Notification Centre is opened out of sight for this and closed again. A Messages entry whose conversation was found opens that conversation directly. If the row is gone, the entry opens its app.
 

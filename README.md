@@ -2,6 +2,11 @@
 
 A personal build of [MacTools](https://github.com/mactools-app/MacTools) for the MacBook Pro with the camera island (macOS 27 or later). It turns the island into a place where things happen: notifications grow out of it, you reply to Messages and Claude from it, and three-finger drawings on the trackpad run actions with feedback at the island.
 
+<p align="center">
+  <img src="docs/dynamic-island-tools/images/card.png" width="48%" alt="A notification card growing out of the camera island">
+  <img src="docs/dynamic-island-tools/images/notifications-list.png" width="40%" alt="The Notifications panel with a stack of notifications">
+</p>
+
 Everything MacTools does still works. This repo adds and changes the island features, and documents how they behave in daily use.
 
 ## What's added
@@ -19,6 +24,8 @@ Everything MacTools does still works. This repo adds and changes the island feat
 New here? Start with **[Getting started](docs/dynamic-island-tools/getting-started.md)**: build it, grant permissions, and turn the features on.
 
 Quick reference: **[Gestures cheat sheet](docs/dynamic-island-tools/gestures.md)**.
+
+<p align="center"><img src="docs/dynamic-island-tools/images/draw-gesture.svg" width="80%" alt="Drawing a gesture with three fingers while the island shows the shape and its action"></p>
 
 ## Requirements
 

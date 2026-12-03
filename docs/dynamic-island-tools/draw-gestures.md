@@ -2,6 +2,8 @@
 
 Draw a shape with three fingers on the trackpad and lift to run its action, like mouse gestures in a browser, for every app on the Mac. The island shows your shape as you draw and the action it would run.
 
+<p align="center"><img src="images/draw-gesture.svg" width="80%" alt="Three fingers draw an arc on the trackpad; the island shows the arc and New Tab or Window"></p>
+
 ## Before you start
 
 Three fingers have to belong to Draw Gestures, so macOS mustn't use them:
@@ -36,6 +38,8 @@ Actions:
 | **MacTools Actions** | Anything MacTools exposes as an action |
 | **Do Nothing** | For one app: turns an All Apps gesture off there |
 
+<p align="center"><img src="images/draw-gestures-settings.png" width="80%" alt="Draw Gestures settings: switches for Draw Gestures, Show Trail and Island Display, and the list of gestures with their actions"></p>
+
 **Making a gesture.** In Settings → Draw Gestures, choose **New Gesture…**, then **Draw on Trackpad** and draw the shape with three fingers, or pick a template. Choose the action and, optionally, an app. If your shape looks like an existing one, the editor warns "Looks like … and may be confused with it". Shapes that sit halfway between two gestures run neither, so keep them clearly different.
 
 **Teaching it your way of drawing.** People draw the same shape differently from one day to the next. Open a gesture and choose **Draw Again to Improve Matching** a few times; each drawing is kept as another sample. **Keep First Only** removes the extras.
@@ -46,6 +50,8 @@ Actions:
 
 Settings → Draw Gestures → **Island Display**:
 
+<p align="center"><img src="images/island-styles.svg" width="90%" alt="The three island display styles: Stamp, Plate and Compact"></p>
+
 | Style | Looks like |
 | --- | --- |
 | **Stamp** (default) | A large square under the island: your shape as you draw, then the action's name. |
@@ -55,6 +61,8 @@ Settings → Draw Gestures → **Island Display**:
 **Show Trail** draws a line behind the pointer while you draw. **Preview** plays a sample gesture at the island. The island and the trail are left out of screenshots and screen recordings, so a gesture that takes a screenshot doesn't capture itself.
 
 ## Backup and Gesturefy
+
+<p align="center"><img src="images/draw-gestures-backup.png" width="80%" alt="Draw Gestures settings: Export, Import and Import from Gesturefy, and Off in These Apps"></p>
 
 - Gestures are saved with MacTools' settings backup, and can also be exported and imported on their own (**Export…** / **Import…**). Importing replaces your gestures and settings.
 - **Import from Gesturefy** adds the gestures from a Gesturefy browser-extension backup. Gesturefy's browser commands map to the matching actions here; any without a match are listed as skipped.

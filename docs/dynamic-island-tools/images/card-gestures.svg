@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="360" viewBox="0 0 760 360" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif">
+  <title>Gestures on an island notification card</title>
+  <rect width="760" height="360" rx="24" fill="#1c1c1e"/>
+  <!-- menu bar strip and island -->
+  <rect x="0" y="0" width="760" height="34" rx="0" fill="#2c2c2e"/>
+  <rect x="345" y="4" width="70" height="26" rx="13" fill="#000"/>
+  <!-- card -->
+  <path d="M250 18 H510 a22 22 0 0 1 22 22 V128 a28 28 0 0 1 -28 28 H256 a28 28 0 0 1 -28 -28 V40 a22 22 0 0 1 22 -22 Z" fill="#000"/>
+  <rect x="246" y="52" width="40" height="40" rx="9" fill="#34c759"/>
+  <text x="300" y="66" fill="#8e8e93" font-size="12" font-weight="600">Messages</text>
+  <text x="300" y="86" fill="#fff" font-size="15" font-weight="700">Alex</text>
+  <text x="300" y="106" fill="#c7c7cc" font-size="14">See you at six?</text>
+  <rect x="362" y="142" width="36" height="4" rx="2" fill="#48484a"/>
+  <!-- swipe up -->
+  <g stroke="#0a84ff" stroke-width="4" stroke-linecap="round" fill="none">
+    <path d="M140 150 V70"/><path d="M124 88 L140 70 L156 88"/>
+  </g>
+  <text x="140" y="180" fill="#fff" font-size="15" font-weight="700" text-anchor="middle">Swipe up</text>
+  <text x="140" y="200" fill="#aeaeb2" font-size="13" text-anchor="middle">dismisses into the island</text>
+  <!-- pull down -->
+  <g stroke="#30d158" stroke-width="4" stroke-linecap="round" fill="none">
+    <path d="M620 70 V150"/><path d="M604 132 L620 150 L636 132"/>
+  </g>
+  <text x="620" y="180" fill="#fff" font-size="15" font-weight="700" text-anchor="middle">Pull down</text>
+  <text x="620" y="200" fill="#aeaeb2" font-size="13" text-anchor="middle">opens it, or holds it</text>
+  <text x="620" y="218" fill="#aeaeb2" font-size="13" text-anchor="middle">(Messages: marks read)</text>
+  <!-- bottom row -->
+  <g font-size="13">
+    <circle cx="150" cy="282" r="14" fill="none" stroke="#ff9f0a" stroke-width="3"/><circle cx="150" cy="282" r="4" fill="#ff9f0a"/>
+    <text x="174" y="278" fill="#fff" font-weight="700">Click</text><text x="174" y="296" fill="#aeaeb2">opens the exact item</text>
+    <rect x="318" y="268" width="36" height="28" rx="6" fill="none" stroke="#bf5af2" stroke-width="3"/><text x="336" y="287" fill="#bf5af2" font-size="12" font-weight="700" text-anchor="middle">esc</text>
+    <text x="366" y="278" fill="#fff" font-weight="700">Esc or ×</text><text x="366" y="296" fill="#aeaeb2">closes it</text>
+    <circle cx="520" cy="282" r="14" fill="none" stroke="#64d2ff" stroke-width="3"/><path d="M520 274 V282 L526 286" stroke="#64d2ff" stroke-width="3" fill="none" stroke-linecap="round"/>
+    <text x="544" y="278" fill="#fff" font-weight="700">Hover</text><text x="544" y="296" fill="#aeaeb2">pauses its 5 s timer</text>
+  </g>
+  <text x="380" y="336" fill="#8e8e93" font-size="12" text-anchor="middle">On an open card, swipe up closes it only when the whole message fits and the reply box is empty.</text>
+</svg>
