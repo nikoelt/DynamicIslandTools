@@ -171,5 +171,15 @@
       "#D02E6A"
     ],
     "intent": "MuteMicrophone"
+  },
+  {
+    "id": "charge-limit",
+    "title": "Charge Limit",
+    "intent": "ChargeLimit",
+    "symbol": "battery.100percent.bolt",
+    "colors": [
+      "#5EE07A",
+      "#1E9C46"
+    ]
   }
 ]

@@ -7,6 +7,7 @@ Raycast-style commands for macOS Spotlight, each with its own icon. Type **quit 
 | **Quit App** | white ✕ on red | Quits the app you pick, as ⌘Q does. The app may still ask to save a document first. |
 | **Force Quit App** | white bolt on graphite | Force quits the app you pick at once. Unsaved changes are lost. |
 | **Low Power Mode** | white battery on yellow | Tab offers **On** and **Off**, with the current one marked "· now". Picking one sets it, for battery and power adapter alike. |
+| **Charge Limit** | white battery and bolt on green | Tab offers **100% until tomorrow** (macOS goes back to the previous limit the next day), **100%** and **80%**, with the current limit marked "· now". Each choice runs a hidden shortcut with Apple's Set Battery Charge Limit action: "Charge Limit 100 Until Tomorrow", "Charge Limit 100", "Charge Limit 80". |
 | **Quit All Apps** | outlined ✕ on orange | Asks every open app to quit; each may ask to save first. |
 | **Restart**, **Shut Down**, **Log Out** | green arrow, dark red power, grey door | Act straight away: typing the command is the confirmation. |
 | **Sleep**, **Lock Screen** | blue moon with zzz, green lock | Sleep the Mac, or lock the screen. |
