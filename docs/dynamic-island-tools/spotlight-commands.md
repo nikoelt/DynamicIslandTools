@@ -5,13 +5,13 @@ Raycast-style commands for macOS Spotlight, each with its own icon. Type **quit 
 | Command | Icon | Does |
 | --- | --- | --- |
 | **Quit App** | white ✕ on red | Quits the app you pick, as ⌘Q does. The app may still ask to save a document first. |
-| **Force Quit App** | white bolt on graphite | Force quits the app you pick, after you confirm. Unsaved changes are lost. |
+| **Force Quit App** | white bolt on graphite | Force quits the app you pick at once. Unsaved changes are lost. |
 | **Low Power Mode** | white battery on yellow | Tab offers **On** and **Off**, with the current one marked "· now". Picking one sets it, for battery and power adapter alike. |
 | **Quit All Apps** | outlined ✕ on orange | Asks every open app to quit; each may ask to save first. |
 | **Restart**, **Shut Down**, **Log Out** | green arrow, dark red power, grey door | Act straight away: typing the command is the confirmation. |
 | **Sleep**, **Lock Screen** | blue moon with zzz, green lock | Sleep the Mac, or lock the screen. |
 | **Dark Mode**, **Do Not Disturb**, **Wi-Fi**, **Bluetooth** | half circle, purple moon, Wi-Fi waves, radio waves | Toggle each one. |
-| **Keep Awake**, **Mute**, **Mute Microphone** | cup, crossed speaker, crossed microphone | Toggle MacTools' Keep Awake, sound mute and microphone mute. |
+| **Keep Awake**, **Mute**, **Mute Microphone** | cup, crossed speaker, crossed microphone | Toggle Keep Awake, the sound and the microphone. Mute Microphone flips the microphone's own mute directly, because MacTools always asks to confirm a microphone change started from another app. |
 
 ## Using them
 
@@ -37,7 +37,7 @@ Spotlight needs you to pick On or Off: pressing Return without Tab doesn't toggl
 
 ## Shortcuts behind some commands
 
-Restart, Shut Down, Log Out, Sleep, Lock Screen, Dark Mode, Do Not Disturb, Wi-Fi, Bluetooth and Quit All Apps run your personal shortcut of the same name in the background, because only Shortcuts can do them without extra permissions. Keep those shortcuts, with **Show in Spotlight** turned off so each command shows once. Keep Awake, Mute and Mute Microphone open MacTools' own toggle links and need no shortcut.
+Restart, Shut Down, Log Out, Sleep, Lock Screen, Dark Mode, Do Not Disturb, Wi-Fi, Bluetooth and Quit All Apps run your personal shortcut of the same name in the background, because only Shortcuts can do them without extra permissions. Keep those shortcuts, with **Show in Spotlight** turned off so each command shows once. Keep Awake and Mute open MacTools' own toggle links and need no shortcut. Commands never ask for confirmation: typing one is the confirmation. A permission macOS asks for once is fine.
 
 ## Why each command is its own app
 

@@ -164,12 +164,12 @@
   {
     "id": "mute-microphone",
     "title": "Mute Microphone",
-    "url": "mactools://app/actions/microphone-mute/toggle",
     "description": "Mutes or unmutes the microphone.",
     "symbol": "mic.slash.fill",
     "colors": [
       "#FF7AA8",
       "#D02E6A"
-    ]
+    ],
+    "intent": "MuteMicrophone"
   }
 ]

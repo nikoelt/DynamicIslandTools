@@ -17,8 +17,7 @@ struct ForceQuitAppIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let instances = app.instances
         guard !instances.isEmpty else { throw CommandError("“\(app.name)” isn't running any more.") }
-        // Unsaved work is lost, so the person confirms first.
-        try await requestConfirmation(dialog: "Force quit “\(app.name)”? Unsaved changes will be lost.")
+        // Picking the app is the confirmation: commands never ask again.
         guard instances.map({ $0.forceTerminate() }).contains(true) else {
             throw CommandError("“\(app.name)” didn't quit.")
         }
