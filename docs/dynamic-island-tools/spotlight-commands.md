@@ -6,6 +6,7 @@ Raycast-style commands for macOS Spotlight, each with its own icon. Type **quit 
 | --- | --- | --- |
 | **Quit App** | white ✕ on red | Quits the app you pick, as ⌘Q does. The app may still ask to save a document first. |
 | **Force Quit App** | white bolt on graphite | Force quits the app you pick, after you confirm. Unsaved changes are lost. |
+| **Low Power Mode** | white battery on yellow | Tab offers **On** and **Off**, with the current one marked "· now". Picking one sets it, for battery and power adapter alike. |
 
 ## Using them
 
@@ -16,6 +17,18 @@ Raycast-style commands for macOS Spotlight, each with its own icon. Type **quit 
 Spotlight shows the top app as highlighted, but Return only acts once you've moved onto a row or typed part of a name. That's Spotlight's own behaviour; a default choice didn't help, because Spotlight then hides the list.
 
 Give a command a **quick key** (the button on its row) so a short abbreviation brings it to the top.
+
+## Low Power Mode's one-time permission
+
+Changing Low Power Mode needs admin rights. A one-off rule lets exactly two commands run without your password: `pmset -a powermode 1` (on) and `pmset -a powermode 0` (off). Nothing else gets past the password prompt. Install it once (macOS checks the rule before it's used):
+
+```bash
+F=$(mktemp) && echo "$(id -un) ALL=(root) NOPASSWD: /usr/bin/pmset -a powermode 0, /usr/bin/pmset -a powermode 1" > "$F" && sudo visudo -cf "$F" && sudo install -m 0440 -o root -g wheel "$F" /etc/sudoers.d/lowpowermode; rm -f "$F"
+```
+
+To remove it: `sudo rm /etc/sudoers.d/lowpowermode`. Without it, the command says it needs its one-time permission.
+
+Spotlight needs you to pick On or Off: pressing Return without Tab doesn't toggle.
 
 ## Why each command is its own app
 
