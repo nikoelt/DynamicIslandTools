@@ -7,6 +7,11 @@ Raycast-style commands for macOS Spotlight, each with its own icon. Type **quit 
 | **Quit App** | white ✕ on red | Quits the app you pick, as ⌘Q does. The app may still ask to save a document first. |
 | **Force Quit App** | white bolt on graphite | Force quits the app you pick, after you confirm. Unsaved changes are lost. |
 | **Low Power Mode** | white battery on yellow | Tab offers **On** and **Off**, with the current one marked "· now". Picking one sets it, for battery and power adapter alike. |
+| **Quit All Apps** | outlined ✕ on orange | Asks every open app to quit; each may ask to save first. |
+| **Restart**, **Shut Down**, **Log Out** | green arrow, dark red power, grey door | Act straight away: typing the command is the confirmation. |
+| **Sleep**, **Lock Screen** | blue moon with zzz, green lock | Sleep the Mac, or lock the screen. |
+| **Dark Mode**, **Do Not Disturb**, **Wi-Fi**, **Bluetooth** | half circle, purple moon, Wi-Fi waves, radio waves | Toggle each one. |
+| **Keep Awake**, **Mute**, **Mute Microphone** | cup, crossed speaker, crossed microphone | Toggle MacTools' Keep Awake, sound mute and microphone mute. |
 
 ## Using them
 
@@ -30,6 +35,10 @@ To remove it: `sudo rm /etc/sudoers.d/lowpowermode`. Without it, the command say
 
 Spotlight needs you to pick On or Off: pressing Return without Tab doesn't toggle.
 
+## Shortcuts behind some commands
+
+Restart, Shut Down, Log Out, Sleep, Lock Screen, Dark Mode, Do Not Disturb, Wi-Fi, Bluetooth and Quit All Apps run your personal shortcut of the same name in the background, because only Shortcuts can do them without extra permissions. Keep those shortcuts, with **Show in Spotlight** turned off so each command shows once. Keep Awake, Mute and Mute Microphone open MacTools' own toggle links and need no shortcut.
+
 ## Why each command is its own app
 
 Spotlight shows every action with the icon and name of the app that provides it. It ignores per-action icons, even for Apple's own actions. So the only way to give each command its own icon is a tiny app per command. A shortcut gets its own icon too, but Spotlight then only offers a text box, not the list of open apps.
@@ -40,7 +49,7 @@ The apps have no window, Dock icon or menu. macOS starts one when its command ru
 
 Commands live in [`Commands/`](../../Commands):
 
-- `commands.json` lists each command: its id, title, intent, SF Symbol and two gradient colours.
+- `commands.json` lists each command: its id, title, SF Symbol and two gradient colours, and what it does: an `intent` written in `Intents/`, a `shortcut` to run, or a `url` to open. Commands with a shortcut or url get their action generated.
 - `Intents/<Intent>.swift` holds the action itself. `Shared/` has the running-apps list and the app shell every command uses.
 - `build.py` renders each icon, generates one app target per command, builds them signed with your team, installs them and registers them with macOS. A command removed from the list is unregistered and deleted.
 

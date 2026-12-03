@@ -19,7 +19,7 @@ Everything MacTools does still works. This repo adds and changes the island feat
 | **Claude chat cards** | When a Claude Code chat finishes while Claude is in the background, a card shows the reply and lets you answer it. | [Claude cards](docs/dynamic-island-tools/island-notifications.md#claude-chat-cards) |
 | **Draw Gestures** | Draw a shape with three fingers on the trackpad to run an action, in all apps or just one. | [Draw Gestures](docs/dynamic-island-tools/draw-gestures.md) |
 | **Island downloads** | Download progress beside the island, and a card when a download finishes. | [Getting started](docs/dynamic-island-tools/getting-started.md#island-downloads) |
-| **Spotlight commands** | Quit App and Force Quit App in Spotlight, each with its own icon: press Tab to pick from your open apps. | [Spotlight commands](docs/dynamic-island-tools/spotlight-commands.md) |
+| **Spotlight commands** | 16 Spotlight commands, each with its own icon: Quit App (Tab picks from your open apps), Low Power Mode, Restart, Dark Mode, Wi-Fi and more. | [Spotlight commands](docs/dynamic-island-tools/spotlight-commands.md) |
 | **Island hover panel** | Rest the pointer on the island to open the MacTools panel. | [Hover panel](docs/plugins/notch-hover-panel.md) |
 
 New here? Start with **[Getting started](docs/dynamic-island-tools/getting-started.md)**: build it, grant permissions, and turn the features on.

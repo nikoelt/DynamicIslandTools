@@ -28,5 +28,148 @@
       "#FFD86B",
       "#F2A81D"
     ]
+  },
+  {
+    "id": "quit-all-apps",
+    "title": "Quit All Apps",
+    "shortcut": "Quit All Apps",
+    "description": "Quits every open app; each may ask to save first.",
+    "symbol": "xmark.circle",
+    "colors": [
+      "#FFB25B",
+      "#F0761E"
+    ]
+  },
+  {
+    "id": "restart",
+    "title": "Restart",
+    "shortcut": "Restart",
+    "description": "Restarts the Mac.",
+    "symbol": "arrow.clockwise",
+    "colors": [
+      "#7ED957",
+      "#2E9E3E"
+    ]
+  },
+  {
+    "id": "shut-down",
+    "title": "Shut Down",
+    "shortcut": "Shut Down",
+    "description": "Shuts down the Mac.",
+    "symbol": "power",
+    "colors": [
+      "#C0392B",
+      "#7B1E16"
+    ]
+  },
+  {
+    "id": "log-out",
+    "title": "Log Out",
+    "shortcut": "Log Out",
+    "description": "Logs out of your account.",
+    "symbol": "rectangle.portrait.and.arrow.right",
+    "colors": [
+      "#9A9AA1",
+      "#5E5E64"
+    ]
+  },
+  {
+    "id": "sleep",
+    "title": "Sleep",
+    "shortcut": "Sleep",
+    "description": "Puts the Mac to sleep.",
+    "symbol": "moon.zzz.fill",
+    "colors": [
+      "#3B5BDB",
+      "#1C2C7A"
+    ]
+  },
+  {
+    "id": "lock-screen",
+    "title": "Lock Screen",
+    "shortcut": "Lock Screen",
+    "description": "Locks the screen.",
+    "symbol": "lock.fill",
+    "colors": [
+      "#2ECC9A",
+      "#138A68"
+    ]
+  },
+  {
+    "id": "dark-mode",
+    "title": "Dark Mode",
+    "shortcut": "Dark Mode",
+    "description": "Switches between light and dark appearance.",
+    "symbol": "circle.lefthalf.filled",
+    "colors": [
+      "#4A5878",
+      "#1B2236"
+    ]
+  },
+  {
+    "id": "do-not-disturb",
+    "title": "Do Not Disturb",
+    "shortcut": "Do Not Disturb",
+    "description": "Turns Do Not Disturb on or off.",
+    "symbol": "moon.fill",
+    "colors": [
+      "#B18CFF",
+      "#6E3FD6"
+    ]
+  },
+  {
+    "id": "wi-fi",
+    "title": "Wi-Fi",
+    "shortcut": "Wi-Fi",
+    "description": "Turns Wi-Fi on or off.",
+    "symbol": "wifi",
+    "colors": [
+      "#5AC8FA",
+      "#0A7AE0"
+    ]
+  },
+  {
+    "id": "bluetooth",
+    "title": "Bluetooth",
+    "shortcut": "Bluetooth",
+    "description": "Turns Bluetooth on or off.",
+    "symbol": "dot.radiowaves.left.and.right",
+    "colors": [
+      "#8C8AFF",
+      "#4440D6"
+    ]
+  },
+  {
+    "id": "keep-awake",
+    "title": "Keep Awake",
+    "url": "mactools://app/actions/keep-awake/toggle",
+    "description": "Keeps the Mac awake, or lets it sleep again.",
+    "symbol": "cup.and.saucer.fill",
+    "colors": [
+      "#D9A066",
+      "#8C5A2B"
+    ]
+  },
+  {
+    "id": "mute",
+    "title": "Mute",
+    "url": "mactools://app/actions/system-mute/toggle",
+    "description": "Mutes or unmutes the sound.",
+    "symbol": "speaker.slash.fill",
+    "colors": [
+      "#3FD9C4",
+      "#0F8F7E"
+    ]
+  },
+  {
+    "id": "mute-microphone",
+    "title": "Mute Microphone",
+    "url": "mactools://app/actions/microphone-mute/toggle",
+    "description": "Mutes or unmutes the microphone.",
+    "symbol": "mic.slash.fill",
+    "colors": [
+      "#FF7AA8",
+      "#D02E6A"
+    ]
   }
 ]
