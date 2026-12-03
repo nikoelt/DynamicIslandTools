@@ -1,0 +1,16 @@
+[
+  {
+    "id": "quit-app",
+    "title": "Quit App",
+    "intent": "QuitApp",
+    "symbol": "xmark",
+    "colors": ["#FF7A6B", "#E0403A"]
+  },
+  {
+    "id": "force-quit-app",
+    "title": "Force Quit App",
+    "intent": "ForceQuitApp",
+    "symbol": "bolt.fill",
+    "colors": ["#5B5F66", "#26282C"]
+  }
+]
