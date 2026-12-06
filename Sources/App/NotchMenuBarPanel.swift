@@ -292,10 +292,12 @@ final class NotchMenuBarPanel {
     private func startWatchingForSystemPanel() {
         guard systemPanelMonitor == nil, let (detector, onPresentation) = systemPanelWatch else { return }
         // Spotlight can take keyboard input without sending this panel a key-window
-        // notification. Check only while the panel is open, off the UI thread.
+        // notification. Check only while the panel is open, off the UI thread. Each check
+        // lists every on-screen window, so 250 ms balances power against how long the
+        // panel can sit over Spotlight.
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        timer.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100),
-                       leeway: .milliseconds(20))
+        timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250),
+                       leeway: .milliseconds(50))
         timer.setEventHandler { @Sendable [weak self] in
             guard detector.isVisible else { return }
             Task { @MainActor [weak self] in
