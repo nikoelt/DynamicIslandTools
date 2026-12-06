@@ -29,6 +29,8 @@ final class NotchMenuBarPanel {
     private var lastFrameTimestamp: CFTimeInterval?
     private var closeCompletion: (@MainActor () -> Void)?
     private var systemPanelMonitor: DispatchSourceTimer?
+    /// What to watch for while the panel is open; kept so a reopen can resume watching.
+    private var systemPanelWatch: (detector: NotchSystemPanelDetector, onPresentation: @MainActor () -> Void)?
     /// The content size the surface shows while the panel changes size; nil when settled.
     private var sizeSpring: (width: NotchMorphModel.Spring, height: NotchMorphModel.Spring)?
     private(set) var isClosing = false
@@ -125,9 +127,12 @@ final class NotchMenuBarPanel {
         }
         window.ignoresMouseEvents = false
         setExpanded(true)
+        startWatchingForSystemPanel()
     }
 
     func dismiss(animated: Bool, reason: CloseReason = .dismissed, completion: @escaping @MainActor () -> Void) {
+        // The panel is going away, so there is nothing to watch for; a reopen resumes the watch.
+        stopWatchingForSystemPanel()
         guard animated else {
             stopDisplayLink()
             isClosing = true
@@ -152,6 +157,7 @@ final class NotchMenuBarPanel {
 
     func detachContent() {
         stopWatchingForSystemPanel()
+        systemPanelWatch = nil
         stopDisplayLink()
         window.orderOut(nil)
         morphView.releaseContent()
@@ -279,8 +285,14 @@ final class NotchMenuBarPanel {
 
     func watchForSystemPanel(_ detector: NotchSystemPanelDetector,
                              onPresentation: @escaping @MainActor () -> Void) {
+        systemPanelWatch = (detector, onPresentation)
+        startWatchingForSystemPanel()
+    }
+
+    private func startWatchingForSystemPanel() {
+        guard systemPanelMonitor == nil, let (detector, onPresentation) = systemPanelWatch else { return }
         // Spotlight can take keyboard input without sending this panel a key-window
-        // notification. Check only while the panel is on screen, off the UI thread.
+        // notification. Check only while the panel is open, off the UI thread.
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
         timer.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100),
                        leeway: .milliseconds(20))

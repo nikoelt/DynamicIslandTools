@@ -89,6 +89,9 @@ final class NotchHoverPanelController: NotchHoverPanelControlling {
     private var ownsPanelPresentation = false
     /// Set while this controller is animating its own panel closed because the pointer left.
     private var dismissingForPointer = false
+    /// Whether the pointer was last outside the trigger while the panel was on screen. A close that
+    /// follows such an exit needs no further one before hovering opens the panel again.
+    private var pointerLeftTriggerWhilePresented = false
     /// After the panel was closed some other way (Escape, a click elsewhere), hovering opens it again
     /// only once the pointer has left the trigger and come back.
     private var waitsForTriggerExit = false
@@ -352,6 +355,9 @@ final class NotchHoverPanelController: NotchHoverPanelControlling {
         // A MacTools window floating above the menu bar (an island notification card) owns the
         // pointer there, so the panel must not open underneath it.
         let isInsideTrigger = triggerDisplay != nil && !Self.isCoveredByOwnFloatingWindow(point)
+        if ownsPanelPresentation, isPresentedMenuBarPanelVisible?() == true {
+            pointerLeftTriggerWhilePresented = !isInsideTrigger
+        }
         if waitsForTriggerExit, !isInsideTrigger { waitsForTriggerExit = false }
         let isInsideActiveArea = pointerIsActive(
             point,
@@ -368,14 +374,16 @@ final class NotchHoverPanelController: NotchHoverPanelControlling {
             }
             if ownsPanelPresentation,
                let activeDisplay,
-               isPresentedMenuBarPanelVisible?() == true {
-                // Cancel any in-flight hide animation when the pointer returns. The host declines
-                // when the panel is closing because it was dismissed rather than left.
-                if requestMenuBarPanelPresentation?(
+               isPresentedMenuBarPanelVisible?() == true,
+               dismissingForPointer {
+                // Reverse only this controller's own pointer-left close. The host declines when
+                // the close became a dismissal (Escape pressed while it folded); either way the
+                // pointer-left close is over, so the panel then stays shut until the pointer
+                // leaves the trigger and comes back.
+                _ = requestMenuBarPanelPresentation?(
                     PluginMenuBarPanelPresentationRequest(anchorRect: activeDisplay.notchFrame)
-                ) == true {
-                    dismissingForPointer = false
-                }
+                )
+                dismissingForPointer = false
             }
         } else {
             cancelScheduledShow()
@@ -492,6 +500,7 @@ final class NotchHoverPanelController: NotchHoverPanelControlling {
 
         ownsPanelPresentation = true
         dismissingForPointer = false
+        pointerLeftTriggerWhilePresented = false
         onStateChange?()
     }
 
@@ -510,10 +519,10 @@ final class NotchHoverPanelController: NotchHoverPanelControlling {
             panelFrame: presentedMenuBarPanelScreenFrame?()
         ) else { return }
 
-        dismissOwnedPanel(animated: true)
+        dismissOwnedPanel(animated: true, forPointer: true)
     }
 
-    private func dismissOwnedPanel(animated: Bool) {
+    private func dismissOwnedPanel(animated: Bool, forPointer: Bool = false) {
         guard ownsPanelPresentation else { return }
         cancelScheduledInteractions()
 
@@ -522,23 +531,26 @@ final class NotchHoverPanelController: NotchHoverPanelControlling {
         // cannot retry or cancel the close.
         let accepted = requestMenuBarPanelDismissal?(animated) ?? true
         guard accepted else { return }
-        // Keep ownership while the host animates closed so a pointer moving
-        // back onto the island can reverse the transition.
-        if animated, isEnabled, isPresentedMenuBarPanelVisible?() == true {
+        // Keep ownership while the host animates a pointer-left close, so a pointer moving back
+        // onto the island can reverse it. Other closes (disabled, display gone) are final.
+        if forPointer, animated, isEnabled, isPresentedMenuBarPanelVisible?() == true {
             dismissingForPointer = true
             return
         }
 
         ownsPanelPresentation = false
         activeDisplay = nil
+        pointerLeftTriggerWhilePresented = false
         onStateChange?()
     }
 
     private func syncOwnedPanelVisibility() {
         guard ownsPanelPresentation, isPresentedMenuBarPanelVisible?() == false else { return }
-        // Closed by something other than this controller's own pointer-left dismissal.
-        waitsForTriggerExit = !dismissingForPointer
+        // Closed by something other than this controller's own pointer-left dismissal, with the
+        // pointer still on the island: wait for it to leave before hovering reopens the panel.
+        waitsForTriggerExit = !dismissingForPointer && !pointerLeftTriggerWhilePresented
         dismissingForPointer = false
+        pointerLeftTriggerWhilePresented = false
         ownsPanelPresentation = false
         activeDisplay = nil
         cancelScheduledInteractions()
